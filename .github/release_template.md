@@ -1,27 +1,27 @@
-## Release title
+## JetSport FT-10C Sync 1.1.0
 
-`JetSport FT-10C Sync vX.Y.Z`
+### Changes
+- See [CHANGELOG.md](../CHANGELOG.md).
 
-## Changes
--
+### Compatibility
+- Bracelet: JetSport FT-10C
+- Android devices / versions tested: Huawei Nova 10 SE (Android 13), Lenovo A328 (low-resolution display)
 
-## Compatibility
-- Bracelet / firmware: 
-- Android versions / devices tested: 
-
-## Validation
-- [ ] Clean source extraction
+### Validation
+- [ ] Clean source checkout
 - [ ] Android Studio build
-- [ ] Unit tests (if applicable)
-- [ ] BLE connection
-- [ ] Time sync
-- [ ] Metrics / notifications
-- [ ] History sync
-- [ ] Bluetooth interruption and reconnection
+- [ ] JVM unit tests
+- [ ] Install APK produced from this exact tag
+- [ ] BLE connection and time synchronization
+- [ ] Steps, battery, HR/BP, and history
+- [ ] Alarms and phone finder
+- [ ] English/Russian localization and 12/24-hour display
+- [ ] Settings scrolling on small displays
 
-## Known limitations
--
+### Known limitations
+- SpO2 is not implemented.
+- Compatibility beyond the FT-10C is not established.
 
-## Assets
-- [ ] Source archive attached
-- [ ] APK attached only if built from this exact release source and installed/tested
+### Assets
+- [ ] Clean source archive attached
+- [ ] APK attached only if built from this exact tag and installed/tested

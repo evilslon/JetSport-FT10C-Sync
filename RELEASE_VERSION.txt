@@ -1,0 +1,4 @@
+JetSport FT-10C Sync
+Version: 1.1.0
+Version code: 172
+Source baseline: user-confirmed 0.7.3.9

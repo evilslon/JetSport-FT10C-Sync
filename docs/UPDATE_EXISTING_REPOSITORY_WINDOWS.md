@@ -1,56 +1,84 @@
 # Updating the existing Windows checkout
 
-This project already has a Git history and a stable tag `v0.5.3.27`. Update that checkout in place. **Do not delete `.git`, reinitialize Git, force-push, or replace the repository with a fresh import.**
+This project already has a Git history. Update that checkout in place. **Do not delete `.git`, reinitialize Git, force-push, or replace the repository with a fresh import.**
 
-1. Close Android Studio or ensure no build is running.
-2. In PowerShell, inspect the current checkout:
+## 1. Confirm the existing checkout
 
-   ```powershell
-   Set-Location D:\FT-10C_SYNC
-   git status --short --branch
-   git branch --show-current
-   git log -1 --oneline --decorate
-   git tag --list v0.5.3.27
-   ```
+Open PowerShell:
 
-3. Confirm the branch is `main` and the working tree is clean. If it is not clean, stop and review/commit or stash the user's own changes before proceeding.
-4. Fetch the existing remote history:
+```powershell
+Set-Location D:\FT-10C_SYNC
+git status -sb
+git remote -v
+git branch --show-current
+git log -3 --oneline --decorate
+```
 
-   ```powershell
-   git fetch origin --tags
-   git switch main
-   git pull --ff-only origin main
-   ```
+Confirm that the branch is `main`, the remote is `https://github.com/evilslon/JetSport-FT10C-Sync.git`, and the working tree is clean. If it is not clean, stop and review the local changes before proceeding.
 
-5. Extract the contents of the supplied update ZIP directly into `D:\FT-10C_SYNC` and allow the release files to overwrite matching project files. The ZIP intentionally does not contain a `.git` directory. Do not extract it into a new nested `JetSport_FT10C_Sync` subfolder.
-6. Review the changes before staging:
+Fetch and fast-forward the existing branch:
 
-   ```powershell
-   git status --short
-   git diff --stat
-   git diff -- app/build.gradle.kts README.md docs\ARCHITECTURE.md docs\FT10C_PROTOCOL.md
-   ```
+```powershell
+git fetch origin --tags
+git pull --ff-only origin main
+git status -sb
+```
 
-7. Ensure `local.properties`, `*.jks`, `*.keystore`, `app\build`, `.gradle`, exported logs, and generated APKs are not staged. The release source package is source-only.
-8. Open `D:\FT-10C_SYNC` in Android Studio, select JDK 17 for Gradle, then run:
+Do not use `reset --hard`, `push --force`, or delete existing tags.
 
-   ```powershell
-   .\gradlew.bat :app:assembleDebug
-   .\gradlew.bat :app:testDebugUnitTest
-   ```
+## 2. Apply the release source safely
 
-9. Install and test the debug APK on the phone/bracelet. Only after the build, tests, and smoke test pass, create the release commit and tag:
+1. Extract the supplied source ZIP into a temporary directory, not directly into the repository.
+2. Confirm that the archive does not contain a `.git` directory.
+3. Compare its contents with `D:\FT-10C_SYNC`.
+4. Copy the reviewed release files into the existing working tree, preserving `.git` and intentional local-only files.
+5. Review removals individually. Do not copy `.gradle/`, `.idea/` user state, `local.properties`, build outputs, APK/AAB files, signing material, exported logs, or temporary archives.
 
-   ```powershell
-   git add -A
-   git diff --cached --stat
-   git diff --cached --check
-   git commit -m "Release v1.0.0"
-   git tag -a v1.0.0 -m "JetSport FT-10C Sync v1.0.0"
-   git push origin main
-   git push origin v1.0.0
-   ```
+## 3. Review and validate
 
-10. Create the GitHub Release from tag `v1.0.0` and paste the contents of `RELEASE_NOTES_1.0.0.md`. Do not delete or move the historical `v0.5.3.27` tag.
+From the repository root:
 
-If `git pull --ff-only` reports divergence or the branch is not clean, stop and resolve that state before copying files. Do not use `reset --hard`, `push --force`, or delete tags as a shortcut.
+```powershell
+git status --short
+git diff --stat
+git diff --check
+git diff --name-status
+```
+
+Review the complete diff, especially version metadata, documentation, `.gitignore`, and any changed BLE/protocol files.
+
+Set Android Studio's Gradle JDK to JDK 17, then run:
+
+```powershell
+.\gradlew.bat :app:clean :app:testDebugUnitTest :app:assembleDebug
+```
+
+Install the resulting debug APK and perform the hardware/UI checks listed in `docs/RELEASE_CHECKLIST.md`. Record only checks actually completed.
+
+Stage and inspect the intended changes:
+
+```powershell
+git add -A
+git diff --cached --stat
+git diff --cached --check
+git diff --cached --name-status
+```
+
+Do not stage `local.properties`, signing keys, private logs, APKs, build outputs, or IDE caches.
+
+## 4. Commit, tag and push
+
+Only after the build, tests, device checks, and staged diff review are complete:
+
+```powershell
+git commit -m "Release JetSport FT-10C Sync 1.1.0"
+git tag -a v1.1.0 -m "JetSport FT-10C Sync 1.1.0"
+git push origin main
+git push origin v1.1.0
+```
+
+If the push is rejected as non-fast-forward, fetch and reconcile the remote history. Never force-push as a shortcut.
+
+## 5. GitHub Release
+
+Create a GitHub Release from tag `v1.1.0` using `RELEASE_NOTES_1.1.0.md`. Attach an APK only if it was freshly built from this exact commit and installed/tested. Describe validation honestly and retain the known limitations, including that SpO2 is not implemented.

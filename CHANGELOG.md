@@ -1,25 +1,35 @@
 # Changelog
 
-## 1.0.0 — 2026-11-20
+Notable user-facing changes. Earlier development checkpoints and one-off implementation notes have been consolidated into this file; obsolete working notes are not part of the release source tree.
 
-Prepared v1.0.0 release candidate of JetSport FT-10C Sync, promoted from the user-tested `0.6.0.26` checkpoint. GitHub publication is pending owner review.
+## 1.1.0 — 2026-12-02
 
-### Features included
-- Local FT-10C BLE scanning, explicit connection, GATT session management, and serialized command handling.
-- Manual and periodic time synchronization with 30-minute, 3-hour (default), 6-hour, and 12-hour intervals.
-- Live step totals and validated step-history synchronization with local persistent storage.
-- FT-10C-specific battery percentage via the proprietary A2 response.
-- Heart-rate and blood-pressure notifications where supported by the bracelet.
-- Locally calculated distance and calorie estimates based on the user profile.
-- Phone Finder triggered by the observed incoming `D1 0A` notification, with selectable Android ringtone, silent mode, vibration, foreground dialog stop control, and notification stop action.
-- Russian and English interface, configurable date format, and bounded diagnostic journal with export.
+### User interface and settings
+- Added selectable 24-hour and 12-hour (AM/PM) time display formats.
+- Kept the existing DMY/MDY date-format selection.
+- Made Settings pages vertically scrollable, including the category list, device page, alarms, and diagnostics, while keeping the main navigation fixed.
+- Improved layout usability on small and low-resolution displays.
 
-### Release preparation
-- Updated release metadata, architecture/protocol documentation, and English/Russian user guides.
-- No BLE feature logic changes were intended as part of the 1.0.0 promotion.
+### Localization
+- Improved English/Russian localization for BLE connection and time-synchronization statuses.
+- Localized foreground-service notification text and phone-finder stop action.
+- Corrected mixed-language step-history labels and chart hints.
 
-### Known limitations
-- Tested with one FT-10C bracelet and Huawei Nova 10 SE (Android 13); compatibility with other hardware/Android combinations is not established.
-- SpO2 synchronization is not implemented.
-- Distance and calories are estimates; health measurements are not medical-grade.
-- This repository release contains source code, not a signed production APK.
+### Existing functionality retained
+- FT-10C BLE connection, local time synchronization, step and vital-history handling, battery reading, alarms, phone finder, local persistence, and diagnostics.
+
+### Validation notes
+- User-confirmed device testing includes Huawei Nova 10 SE (Android 13) and a Lenovo A328 with a low-resolution display.
+- A clean Android Gradle build and complete automated test run must be performed from the release checkout before publishing a binary. Do not infer build success from source-archive validation.
+
+## 0.7.3.9 — Settings scroll
+- Added vertical scrolling to Settings screens to prevent content from being obscured on smaller displays.
+
+## 0.7.3.8 — Time format
+- Added selectable 12-hour (AM/PM) and 24-hour time presentation.
+
+## 0.7.3.7 — Localization
+- Improved English/Russian localization for BLE status messages, step-history labels, chart hints, and foreground-service notifications.
+
+## 0.7.3.5 — Settings refinement
+- Refined alarm weekday layout and Settings navigation behavior.

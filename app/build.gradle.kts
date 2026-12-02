@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.jetsport.ft10csync"
+    namespace = "org.ft10csync.app"
     compileSdk = 35
     buildFeatures {
         buildConfig = true
@@ -14,11 +14,11 @@ android {
         kotlinCompilerExtensionVersion = "1.5.14"
     }
     defaultConfig {
-        applicationId = "com.jetsport.ft10csync"
+        applicationId = "org.ft10csync.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 138
-        versionName = "1.0.0"
+        versionCode = 172
+        versionName = "1.1.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
