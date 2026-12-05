@@ -27,6 +27,7 @@ import android.widget.RadioGroup
 import android.widget.RadioButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.view.View
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -549,11 +550,19 @@ class MainActivity : ComponentActivity() {
         val heightInput = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText(current.heightCm.toString()) }
         val weightInput = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText(current.weightKg.toString()) }
         val ageInput = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText(current.ageYears.toString()) }
+        val maleId = View.generateViewId()
+        val femaleId = View.generateViewId()
         val genderGroup = RadioGroup(this).apply {
             orientation = RadioGroup.HORIZONTAL
-            addView(RadioButton(this@MainActivity).apply { id = 1; text = if (appLanguage == "ru") "Мужской" else "Male" })
-            addView(RadioButton(this@MainActivity).apply { id = 2; text = if (appLanguage == "ru") "Женский" else "Female" })
-            check(if (current.isMale) 1 else 2)
+            addView(RadioButton(this@MainActivity).apply {
+                id = maleId
+                text = if (appLanguage == "ru") "Мужской" else "Male"
+            })
+            addView(RadioButton(this@MainActivity).apply {
+                id = femaleId
+                text = if (appLanguage == "ru") "Женский" else "Female"
+            })
+            check(if (current.isMale) maleId else femaleId)
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -579,7 +588,7 @@ class MainActivity : ComponentActivity() {
                     android.widget.Toast.makeText(this, if (appLanguage == "ru") "Проверь рост (100–230 см), вес (25–250 кг) и возраст (5–100 лет)" else "Check height (100–230 cm), weight (25–250 kg) and age (5–100 years)", android.widget.Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
-                val male = genderGroup.checkedRadioButtonId == 1
+                val male = genderGroup.checkedRadioButtonId == maleId
                 userProfileRepository.save(h, w, age, male)
                 refreshDashboard()
                 log("STEP PROFILE: saved height=${h}cm weight=${w}kg age=${age} sex=${if (male) "male" else "female"}")
@@ -656,7 +665,7 @@ class MainActivity : ComponentActivity() {
         keepAddresses.forEach { address ->
             if (!deviceListStateStore.contains(address)) {
                 val name = previousRows[address]?.name
-                    ?: runCatching { bt.getRemoteDevice(address).name }.getOrNull()
+                    ?: safeRemoteDeviceName(bt, address)
                     ?: if (address == activeAddress) "FT-10C" else "BLE device"
                 showOrUpdateDevice(address, name, previousRows[address]?.rssi ?: -60)
             }
@@ -733,15 +742,23 @@ class MainActivity : ComponentActivity() {
         } else null
     }
 
-    private fun hasBlePermissions(): Boolean = if (Build.VERSION.SDK_INT >= 31) {
-        checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
-            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-    } else checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    private fun hasBlePermissions(): Boolean = when {
+        Build.VERSION.SDK_INT >= 31 ->
+            checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
+                checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        Build.VERSION.SDK_INT >= 29 ->
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        else ->
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    }
 
     private fun requestBlePermissions() {
-        val permissions = if (Build.VERSION.SDK_INT >= 31)
+        val permissions = if (Build.VERSION.SDK_INT >= 31) {
             arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
         requestPermissions(permissions, 100)
     }
 
@@ -755,7 +772,7 @@ class MainActivity : ComponentActivity() {
             if (hasBlePermissions()) log("Permissions granted. Tap \"Find Bracelet\" again.")
         } else if (requestCode == 101) {
             val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
-            log("Permission ${Manifest.permission.POST_NOTIFICATIONS} = ${if (granted) "GRANTED" else "DENIED"}; BLE connection will proceed")
+            log("Permission android.permission.POST_NOTIFICATIONS = ${if (granted) "GRANTED" else "DENIED"}; BLE connection will proceed")
             pendingNotificationConnectDevice?.also { device ->
                 pendingNotificationConnectDevice = null
                 if (bleService == null) pendingConnectDevice = device else beginGattConnection(device)
@@ -853,6 +870,10 @@ class MainActivity : ComponentActivity() {
 
     private fun safeAddress(device: BluetoothDevice): String? = try { device.address } catch (_: SecurityException) { null }
     private fun safeDeviceName(device: BluetoothDevice): String? = try { device.name } catch (_: SecurityException) { null }
+    private fun safeRemoteDeviceName(adapter: BluetoothAdapter, address: String): String? =
+        runCatching {
+            safeDeviceName(adapter.getRemoteDevice(address))
+        }.getOrNull()
 
     private fun log(message: String) {
         runOnUiThread {

@@ -44,7 +44,13 @@ class Ft10cGattClient(
             if (gatt !== g) {
                 listenerLog("BLE LIFECYCLE stale GATT connection callback: device=${safeAddress(g)}, status=$status (${statusNameForDiagnostics(status)}), state=$newState, currentGATT=${gatt?.let { System.identityHashCode(it) } ?: "none"}, callbackGATT=${System.identityHashCode(g)}, disconnectIntent=${disconnectIntent ?: "none/unknown"}")
                 if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                    try { g.close() } catch (e: Exception) { listenerLog("BLE LIFECYCLE stale callback cleanup exception=${e.javaClass.simpleName}:${e.message}") }
+                    try {
+                        g.close()
+                    } catch (e: SecurityException) {
+                        listenerLog("BLE LIFECYCLE stale callback cleanup permission denied: ${e.message}")
+                    } catch (e: Exception) {
+                        listenerLog("BLE LIFECYCLE stale callback cleanup exception=${e.javaClass.simpleName}:${e.message}")
+                    }
                 }
                 return
             }
@@ -119,12 +125,12 @@ class Ft10cGattClient(
         val address = try { device.address } catch (e: SecurityException) { "<address permission denied>" }
         listenerLog("GATT connectGatt(): target=$address; transport=LE; autoConnect=false; API=${Build.VERSION.SDK_INT}")
         try {
-            val created = if (Build.VERSION.SDK_INT >= 23) {
-                device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-            } else {
-                @Suppress("DEPRECATION")
-                device.connectGatt(context, false, callback)
-            }
+            val created = device.connectGatt(
+                context,
+                false,
+                callback,
+                BluetoothDevice.TRANSPORT_LE
+            )
             gatt = created
             listenerLog(if (created != null) "GATT connectGatt(): returned BluetoothGatt instance" else "GATT connectGatt(): returned null")
         } catch (e: SecurityException) {
@@ -188,8 +194,20 @@ class Ft10cGattClient(
         disconnectIntentAtMs = System.currentTimeMillis()
         listenerLog("BLE LIFECYCLE disconnectAndClose requested: device=${old?.let(::safeAddress) ?: "none"}, caller=${callerTrace()}")
         gatt = null
-        try { old?.disconnect() } catch (e: Exception) { listenerLog("BLE LIFECYCLE disconnect() exception=${e.javaClass.simpleName}:${e.message}") }
-        try { old?.close() } catch (e: Exception) { listenerLog("BLE LIFECYCLE close() exception=${e.javaClass.simpleName}:${e.message}") }
+        try {
+            old?.disconnect()
+        } catch (e: SecurityException) {
+            listenerLog("BLE LIFECYCLE disconnect() permission denied: ${e.message}")
+        } catch (e: Exception) {
+            listenerLog("BLE LIFECYCLE disconnect() exception=${e.javaClass.simpleName}:${e.message}")
+        }
+        try {
+            old?.close()
+        } catch (e: SecurityException) {
+            listenerLog("BLE LIFECYCLE close() permission denied: ${e.message}")
+        } catch (e: Exception) {
+            listenerLog("BLE LIFECYCLE close() exception=${e.javaClass.simpleName}:${e.message}")
+        }
     }
 
     @Synchronized
@@ -199,7 +217,13 @@ class Ft10cGattClient(
         disconnectIntentAtMs = System.currentTimeMillis()
         listenerLog("BLE LIFECYCLE close requested: device=${old?.let(::safeAddress) ?: "none"}, caller=${callerTrace()}")
         gatt = null
-        try { old?.close() } catch (e: Exception) { listenerLog("BLE LIFECYCLE close() exception=${e.javaClass.simpleName}:${e.message}") }
+        try {
+            old?.close()
+        } catch (e: SecurityException) {
+            listenerLog("BLE LIFECYCLE close() permission denied: ${e.message}")
+        } catch (e: Exception) {
+            listenerLog("BLE LIFECYCLE close() exception=${e.javaClass.simpleName}:${e.message}")
+        }
     }
 
     private fun safeAddress(g: BluetoothGatt): String = try { g.device.address } catch (_: SecurityException) { "<address permission denied>" } catch (_: Exception) { "<address unavailable>" }
@@ -209,7 +233,13 @@ class Ft10cGattClient(
             if (gatt === g) {
                 listenerLog("BLE LIFECYCLE closeIfCurrent: reason=$reason, device=${safeAddress(g)}, caller=${callerTrace()}")
                 gatt = null
-                try { g.close() } catch (e: Exception) { listenerLog("BLE LIFECYCLE closeIfCurrent exception=${e.javaClass.simpleName}:${e.message}") }
+                try {
+                    g.close()
+                } catch (e: SecurityException) {
+                    listenerLog("BLE LIFECYCLE closeIfCurrent permission denied: ${e.message}")
+                } catch (e: Exception) {
+                    listenerLog("BLE LIFECYCLE closeIfCurrent exception=${e.javaClass.simpleName}:${e.message}")
+                }
             } else {
                 listenerLog("BLE LIFECYCLE closeIfCurrent skipped: not-current GATT, reason=$reason, identity=${System.identityHashCode(g)}")
             }

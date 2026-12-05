@@ -97,6 +97,16 @@ class Ft10cScanCoordinator(
             scanner.startScan(null, settings, scanCallback)
             listener.onLog("startScan() called successfully; LOW_LATENCY mode, no filters; duration 20 seconds")
             if (isCurrentScan(generation)) handler.postDelayed(timeoutTask, SCAN_DURATION_MS)
+        } catch (error: SecurityException) {
+            if (scanGeneration == generation) {
+                isScanning = false
+                activeScanner = null
+                activeCallback = null
+                stopTask = null
+            }
+            listener.onLog("SCAN permission denied: ${error.message}")
+            listener.onScanStateChanged(false)
+            throw error
         } catch (error: Exception) {
             if (scanGeneration == generation) {
                 isScanning = false
@@ -135,6 +145,8 @@ class Ft10cScanCoordinator(
                     "known-profile candidates: $targetResultCount; unknown devices: $otherResultCount; " +
                     "unique devices: ${discoveredAddresses.size}"
             )
+        } catch (e: SecurityException) {
+            listener.onLog("Failed to stop scan: Bluetooth permission denied: ${e.message}")
         } catch (e: Exception) {
             listener.onLog("Failed to stop scan: ${e.javaClass.simpleName}: ${e.message}")
         } finally {

@@ -85,18 +85,23 @@ internal class Ft10cGattCommandChannel(
         if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0) {
             return BluetoothGatt.GATT_FAILURE
         }
-        return if (Build.VERSION.SDK_INT >= 33) {
-            currentGatt.writeCharacteristic(
-                characteristic,
-                packet.copyOf(),
-                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            characteristic.setValue(packet.copyOf())
-            @Suppress("DEPRECATION")
-            if (currentGatt.writeCharacteristic(characteristic)) BluetoothGatt.GATT_SUCCESS
-            else BluetoothGatt.GATT_FAILURE
+        return try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                currentGatt.writeCharacteristic(
+                    characteristic,
+                    packet.copyOf(),
+                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                characteristic.setValue(packet.copyOf())
+                @Suppress("DEPRECATION")
+                if (currentGatt.writeCharacteristic(characteristic)) BluetoothGatt.GATT_SUCCESS
+                else BluetoothGatt.GATT_FAILURE
+            }
+        } catch (error: SecurityException) {
+            logger("BLE QUEUE: Bluetooth permission denied while writing characteristic: ${error.message}")
+            BluetoothGatt.GATT_FAILURE
         }
     }
 }

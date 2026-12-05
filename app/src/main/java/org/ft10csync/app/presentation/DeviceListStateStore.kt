@@ -26,8 +26,10 @@ class DeviceListStateStore {
     }
 
     fun refresh(selectedAddress: String?, connectedAddress: String?) {
-        rows.replaceAll { address, row ->
-            row.copy(
+        val addresses = rows.keys.toList()
+        addresses.forEach { address ->
+            val row = rows[address] ?: return@forEach
+            rows[address] = row.copy(
                 selected = address == selectedAddress,
                 connected = address == connectedAddress
             )
