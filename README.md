@@ -62,14 +62,15 @@ Project toolchain:
 
 | Component | Version |
 |---|---:|
-| Gradle Wrapper | 9.6.0 |
-| Android Gradle Plugin | 8.5.2 |
-| Kotlin Android plugin | 1.9.24 |
+| Gradle Wrapper | 8.12.1 |
+| Android Gradle Plugin | 8.7.2 |
+| Kotlin Android plugin | 2.1.21 |
+| Kotlin Compose plugin | 2.1.21 |
 | Java/Kotlin JVM target | 17 |
 | compileSdk / targetSdk | 35 / 35 |
 | minSdk | 23 |
 
-**Use JDK 17** as the Gradle JDK. JDK 25 may cause compatibility problems with the current Kotlin toolchain.
+**Use JDK 17** as the Gradle JDK. This is the project's documented and tested build environment; other JDK versions are not part of the verified toolchain.
 
 ### Build on Windows
 
