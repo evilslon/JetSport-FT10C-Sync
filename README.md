@@ -20,6 +20,26 @@
 - Inspect and export bounded technical diagnostics.
 - Store measurements and history locally; no manufacturer account or cloud service is required.
 
+## Screenshots
+
+### Light theme
+
+| Today | Health |
+|:---:|:---:|
+| ![Today screen](docs/images/screenshots/01-today-light.png) | ![Health screen](docs/images/screenshots/02-health-light.png) |
+
+| History | Settings |
+|:---:|:---:|
+| ![History screen](docs/images/screenshots/03-history-light.png) | ![Settings screen](docs/images/screenshots/04-settings-light.png) |
+
+| Alarms |
+|:---:|
+| ![Alarms screen](docs/images/screenshots/05-alarms-light.png) |
+
+### Dark theme · Russian
+
+![Today screen in Russian with dark theme](docs/images/screenshots/06-today-dark-ru.png)
+
 ### Known limitations
 
 - SpO2 is not implemented. Although the bracelet can display SpO2, a reliable FT-10C data path has not been established.
