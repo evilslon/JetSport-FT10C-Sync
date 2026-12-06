@@ -32,13 +32,10 @@
 |:---:|:---:|
 | ![History screen](docs/images/screenshots/03-history-light.png) | ![Settings screen](docs/images/screenshots/04-settings-light.png) |
 
-| Alarms |
-|:---:|
-| ![Alarms screen](docs/images/screenshots/05-alarms-light.png) |
+| Alarms | Dark theme and Russian language |
+|:---:|:---:|
+| ![Alarms screen](docs/images/screenshots/05-alarms-light.png) | ![Today screen in Russian with dark theme](docs/images/screenshots/06-today-dark-ru.png) |
 
-### Dark theme · Russian
-
-![Today screen in Russian with dark theme](docs/images/screenshots/06-today-dark-ru.png)
 
 ### Known limitations
 
