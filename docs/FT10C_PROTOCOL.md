@@ -220,10 +220,10 @@ The current encoder sends a 19-byte packet:
 | 2 | `00` | Source-derived; role unresolved |
 | 3 | Height in centimetres (one byte) | Confirmed by encoder/input constraints |
 | 4–5 | Weight in kilograms, unsigned 16-bit big-endian | Confirmed by encoder |
-| 6 | `05` | Source-derived constant; role unresolved |
+| 6 | Screen-on duration / screen timeout in seconds. `05` = 5 seconds; `0A` = 10 seconds | **Physically confirmed** on the tested FT-10C |
 | 7–8 | `00 00` | Source-derived constants; roles unresolved |
-| 9–10 | `27 10` | Source-derived constant pair; role unresolved |
-| 11 | `01` | Source-derived constant; role unresolved |
+| 9–10 | `27 10` | Big-endian value `10000`; likely daily step goal, based on the original app's packet value and its position in the profile packet. The field's purpose remains **provisional**; independent physical confirmation of goal-trigger behavior is not established |
+| 11 | Wrist-raise screen wake: `00` disables automatic screen wake; `01` enables it | **Physically confirmed** on the tested FT-10C |
 | 12 | `FE` | Source-derived constant; role unresolved |
 | 13 | `00` | Source-derived constant; role unresolved |
 | 14 | Age in years (one byte) | Confirmed by encoder/input constraints |
@@ -231,6 +231,16 @@ The current encoder sends a 19-byte packet:
 | 16–19 | `00 01 00 00` | Source-derived constants; roles unresolved |
 
 The current encoder validates height 100–230 cm, weight 25–250 kg, and age 5–100 years. An `A9 00` response has been observed. The table documents what the application transmits; it does not claim that every constant/reserved byte has a decoded firmware meaning.
+
+### Physically tested A9 settings and tentative step-goal field
+
+Controlled writes to the physical FT-10C changed one field at a time:
+
+- **Byte 6 — screen timeout:** changing `05` to `0A` changed the screen-on duration from 5 to 10 seconds. This is a physical-device observation.
+- **Byte 11 — wrist-raise wake:** `00` disabled automatic screen wake when the wrist was raised; `01` enabled it. This behavior was physically confirmed.
+- **Bytes 9–10 — probable step goal:** `27 10` is the unsigned 16-bit big-endian value 10000. Its location/value strongly suggest a step-goal setting, but this semantic assignment is still **tentative**. A previous test using a goal value of 1000 did not produce an observed goal notification; that test does not conclusively establish whether the field is or is not the goal.
+
+Other A9 fields should not be assigned meanings solely from their constant values. In particular, changing byte 16 from `00` to `01` and byte 17 from `01` to `00` produced no visible change on the tested device; their roles remain unresolved.
 
 ## Alarms and vibration (`AB`)
 
@@ -387,7 +397,7 @@ The timestamp is local merge metadata, not a bracelet-provided protocol field. U
 |---|---|
 | GATT service / command / notification characteristics | Confirmed |
 | Display preferences (`A0`) | 12/24-hour setting physically confirmed; metric/imperial values source-derived, physical unit switch not confirmed |\n| Time synchronization (`A3`) | 8-byte layout documented and used by app |
-| Profile synchronization (`A9`) | 19-byte transmitted layout documented; several constants' meanings unresolved |
+| Profile synchronization (`A9`) | 19-byte layout documented; screen timeout and wrist-raise wake physically confirmed; bytes 9–10 are a tentative step-goal field; other constants unresolved |
 | Battery (`A2`) | Request and response path confirmed; standard Battery Service reading unreliable |
 | Heart rate (`E5`) | Start command and result notification documented |
 | Blood pressure (`C7`) | Start command and result notification documented |
