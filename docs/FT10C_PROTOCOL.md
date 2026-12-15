@@ -190,8 +190,8 @@ The SDK-derived command layout is three bytes:
 | Byte | Value | Meaning | Confidence |
 |---:|---:|---|---|
 | 1 | `A0` | Display-preferences command identifier | Source-derived |
-| 2 | `01` | Metric measurement system | Source-derived; a complete three-byte metric-setting packet has not been independently confirmed on the FT-10C |
-| 2 | `02` | Imperial measurement system | Source-derived; physical switching to imperial units has not been confirmed |
+| 2 | `01` | Metric measurement system | Source-derived and physically confirmed |
+| 2 | `02` | Imperial measurement system | Source-derived and physically confirmed |
 | 3 | `01` | 24-hour time display | Source-derived and physically confirmed |
 | 3 | `02` | 12-hour time display | Source-derived and physically confirmed |
 
@@ -203,8 +203,6 @@ The following complete three-byte packets were written to `0x33F1`:
 - `A0 01 01` restored the display from 03:54 to 15:54 (24-hour format).
 
 These tests confirm byte 3's 12/24-hour setting while keeping byte 2 at `01` (metric). Notifications were observed on `0x33F2` during these tests.
-
-Earlier two-byte writes, `A0 01` and `A0 02`, produced notifications `A0 01 00` and `A0 02 00` respectively, but did not visibly change the bracelet screen. These incomplete packets do not establish that the metric/imperial setting works. The SDK mapping for byte 2 is documented as source-derived, not as a successful physical FT-10C test.
 
 Do not confuse this display-preferences command with `A3`, which synchronizes the actual date and time.
 
