@@ -394,7 +394,7 @@ The timestamp is local merge metadata, not a bracelet-provided protocol field. U
 | Area | Status |
 |---|---|
 | GATT service / command / notification characteristics | Confirmed |
-| Display preferences (`A0`) | 12/24-hour setting physically confirmed; metric/imperial values source-derived, physical unit switch not confirmed |\n| Time synchronization (`A3`) | 8-byte layout documented and used by app |
+| Display preferences (`A0`) | 12/24-hour and metric/imperial setting physically confirmed |\n| Time synchronization (`A3`) | 8-byte layout documented and used by app |
 | Profile synchronization (`A9`) | 19-byte layout documented; screen timeout and wrist-raise wake physically confirmed; bytes 9–10 are a tentative step-goal field; other constants unresolved |
 | Battery (`A2`) | Request and response path confirmed; standard Battery Service reading unreliable |
 | Heart rate (`E5`) | Start command and result notification documented |
