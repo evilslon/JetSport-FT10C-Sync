@@ -244,7 +244,7 @@ Other A9 fields should not be assigned meanings solely from their constant value
 
 `AB` is a common command family used both to configure an alarm and to trigger an immediate event/vibration. These are not separate 8-byte and 9-byte packet formats. The command has a common first-eight-byte layout; alarm configuration additionally supplies byte 9, the alarm-slot number. DayDayBand's event commands omit byte 9. This omission avoids supplying a slot selector with an event command and therefore avoids accidentally targeting a saved alarm slot.
 
-The meaning of some fields depends on the command context. In particular, byte 5 is the alarm enabled/disabled state in alarm configuration, but controls vibration and pause duration for immediate events. Byte 6 is the alarm vibration-phase parameter in alarm configuration, but controls the number of vibration cycles for immediate events. Do not transfer field meanings from one context to the other.
+Bytes 5 and 6 have the same meaning in both contexts: byte 5 sets the duration of each vibration phase and the following pause, in seconds; byte 6 sets the number of complete vibration/pause cycles. These meanings have been confirmed by physical tests in both alarm and immediate-event operation. A zero value in a disabled alarm configuration therefore represents zero duration / zero cycles; it is not a separate enable/disable flag.
 
 ### Common `AB` byte layout
 
@@ -268,7 +268,7 @@ Example enabled alarm commands captured from the original app:
 - Slot 2, Wednesday + Friday, 08:26: `AB 28 08 1A 02 0A 02 00 02`
 - Slot 3, Saturday + Sunday, 09:41: `AB 41 09 29 02 0A 02 00 03`
 
-A disabled slot 2 command was observed as `AB 28 08 1A 00 00 00 00 02`. The time, weekday mask, and slot remain; the configuration values in bytes 5–8 are zeroed.
+A disabled slot 2 command was observed as `AB 28 08 1A 00 00 00 00 02`. The time, weekday mask, and slot remain; bytes 5 and 6 are zero, meaning zero vibration/pause duration and zero cycles. The meanings of bytes 7 and 8 remain unknown.
 
 #### Weekday mask
 
@@ -300,7 +300,7 @@ DayDayBand's source uses the following commands for event notifications. The lab
 
 #### Immediate-event vibration timing and repetition: physical FT-10C tests
 
-For tested immediate-event commands, byte 5 controls the duration of both the vibration phase and the following pause. The tested values support a scale of approximately 0.5 seconds per unit:
+For tested immediate-event commands, byte 5 controls the duration, in seconds, of both the vibration phase and the following pause. The same byte-5 meaning has also been confirmed in alarm operation. Tested values include:
 
 | Byte 5 | Observed vibration phase | Observed pause phase | Evidence |
 |---:|---:|---:|---|
@@ -310,12 +310,12 @@ For tested immediate-event commands, byte 5 controls the duration of both the vi
 | `08` | 4 seconds | 4 seconds | Physical FT-10C test |
 | `0A` | 5 seconds | 5 seconds | Physical FT-10C test |
 
-Byte 6 controls the number of repeated vibration/pause cycles in the tested immediate-event commands:
+Byte 6 controls the number of complete vibration/pause cycles. This meaning has been confirmed in both immediate-event and alarm operation. In tested immediate-event commands:
 
 - `02` in `AB 00 00 00 01 02 07 01` produced two short vibration pulses.
 - `04` in `AB 00 00 00 01 04 00 00` produced four pulses.
 
-Other values and boundary behavior have not been exhaustively tested. In the tested immediate-event combinations, changing byte 7 among `00`, `02`, and `07`, or byte 8 between `00` and `01`, did not visibly change the vibration result. Their meanings remain unresolved.
+Other values and boundary behavior have not been exhaustively tested. The firmware-level meanings of bytes 7 and 8 are unknown. In tested immediate-event combinations, changing byte 7 among `00`, `02`, and `07`, or byte 8 between `00` and `01`, did not visibly change the vibration result; this does not establish that either byte is universally ignored.
 
 #### Zero weekday mask and slot preservation: physical FT-10C tests
 
