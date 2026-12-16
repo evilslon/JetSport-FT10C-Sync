@@ -254,10 +254,10 @@ Bytes 5 and 6 have the same meaning in both contexts: byte 5 sets the duration o
 | 2 | Weekday bitmask (see below) | `00` in observed event commands; selects immediate-event handling on the tested FT-10C | Confirmed by captures and physical tests |
 | 3 | Hour (0–23) | Not established; observed as `00` | Alarm field confirmed; event meaning unresolved |
 | 4 | Minute (0–59) | Not established; observed as `00` | Alarm field confirmed; event meaning unresolved |
-| 5 | `02` when enabled; `00` when disabled | Duration of the vibration phase and the following pause | Alarm values observed; immediate-event function physically confirmed |
-| 6 | Vibration/pause phase-duration parameter; enabled app value `0A` | Number of repeated vibration/pause cycles | Alarm value source-derived; immediate-event function physically confirmed |
-| 7 | `02` in enabled alarm commands; firmware-level meaning not established | Not established; observed values include `00`, `02`, and `07` | Unresolved |
-| 8 | `00` in observed alarm commands; meaning not established | Not established; observed values include `00` and `01` | Unresolved |
+| 5 | Duration of each vibration phase and following pause, in seconds | Same meaning: duration of each vibration phase and following pause, in seconds | Physically confirmed in both contexts |
+| 6 | Number of complete vibration/pause cycles | Same meaning: number of complete vibration/pause cycles | Physically confirmed in both contexts |
+| 7 | `02` in enabled alarm commands; meaning unknown | Observed values include `00`, `02`, and `07`; meaning unknown | Unresolved |
+| 8 | `00` in observed alarm commands; meaning unknown | Observed values include `00` and `01`; meaning unknown | Unresolved |
 | 9 | Alarm slot number: `01`, `02`, or `03` | Omitted by DayDayBand event commands; not included in the original event commands | Confirmed |
 
 The current alarm encoder constructs: `AB mask hour minute 02 0A 02 00 slot`.
