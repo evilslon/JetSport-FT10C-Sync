@@ -29,7 +29,7 @@ The application identifies a supported device by the expected GATT service/chara
 - Commands described below are written to characteristic `0x33F1`; notifications are received on `0x33F2`, unless stated otherwise.
 - Hex bytes are shown in transmission order.
 - Date fields in the documented time/history packets use a two-byte big-endian year followed by month, day, hour, and (where present) minute/second.
-- Do not assume that a byte with the same numeric position has the same meaning in different packet formats. In particular, short `AB` event packets and nine-byte `AB` alarm packets are different layouts.
+- The `AB` command family uses a common byte layout for alarm configuration and immediate events. Byte 9 is an optional alarm-slot selector; its presence or absence does not define a separate command format. Interpret fields according to context because some byte meanings differ between alarm configuration and immediate events.
 
 ## Notification packet families
 
@@ -242,35 +242,33 @@ Other A9 fields should not be assigned meanings solely from their constant value
 
 ## Alarms and vibration (`AB`)
 
-The `AB` identifier is used by more than one packet shape. Do not treat the short event packet and the alarm-setting packet as a single fixed-length structure.
+`AB` is a common command family used both to configure an alarm and to trigger an immediate event/vibration. These are not separate 8-byte and 9-byte packet formats. The command has a common first-eight-byte layout; alarm configuration additionally supplies byte 9, the alarm-slot number. DayDayBand's event commands omit byte 9. This omission avoids supplying a slot selector with an event command and therefore avoids accidentally targeting a saved alarm slot.
 
-### Nine-byte alarm-setting packet
+The meaning of some fields depends on the command context. In particular, byte 5 is the alarm enabled/disabled state in alarm configuration, but controls vibration and pause duration for immediate events. Byte 6 is the alarm vibration-phase parameter in alarm configuration, but controls the number of vibration cycles for immediate events. Do not transfer field meanings from one context to the other.
 
-The original My JetSport source, captured HCI traffic, and the current app encoder use a 9-byte alarm packet:
+### Common `AB` byte layout
 
-`AB | day-mask | hour | minute | enabled | vibration-time | repeat-count | parameter | slot`
+| Byte | Alarm-configuration context | Immediate-event context | Confidence |
+|---:|---|---|---|
+| 1 | `AB` command identifier | `AB` command identifier | Confirmed |
+| 2 | Weekday bitmask (see below) | `00` in observed event commands; selects immediate-event handling on the tested FT-10C | Confirmed by captures and physical tests |
+| 3 | Hour (0–23) | Not established; observed as `00` | Alarm field confirmed; event meaning unresolved |
+| 4 | Minute (0–59) | Not established; observed as `00` | Alarm field confirmed; event meaning unresolved |
+| 5 | `02` when enabled; `00` when disabled | Duration of the vibration phase and the following pause | Alarm values observed; immediate-event function physically confirmed |
+| 6 | Vibration/pause phase-duration parameter; enabled app value `0A` | Number of repeated vibration/pause cycles | Alarm value source-derived; immediate-event function physically confirmed |
+| 7 | `02` in enabled alarm commands; firmware-level meaning not established | Not established; observed values include `00`, `02`, and `07` | Unresolved |
+| 8 | `00` in observed alarm commands; meaning not established | Not established; observed values include `00` and `01` | Unresolved |
+| 9 | Alarm slot number: `01`, `02`, or `03` | Omitted by DayDayBand event commands; not included in the original event commands | Confirmed |
 
-| Byte | Meaning | Confidence |
-|---:|---|---|
-| 1 | `AB` alarm command identifier | Confirmed |
-| 2 | Weekday bitmask (see below) | Confirmed |
-| 3 | Hour (0–23) | Confirmed |
-| 4 | Minute (0–59) | Confirmed |
-| 5 | `02` when enabled; `00` when disabled | Observed state value; exact state enumeration not established |
-| 6 | Vibration/pause phase-duration parameter; enabled app value `0A` | Physical vibration behavior confirmed for this field in short-event tests; exact generalization to alarm firmware path inferred from matching packet behavior and test |
-| 7 | Repetition count; enabled app value `02` in alarm packets | Confirmed as vibration-cycle count in short-event tests; alarm payload itself retains the source-defined value `02` |
-| 8 | `00` in observed alarm packets | Unresolved |
-| 9 | Alarm slot number: `01`, `02`, or `03` | Confirmed |
+The current alarm encoder constructs: `AB mask hour minute 02 0A 02 00 slot`.
 
-**Important byte-numbering note:** Alarm byte 6 is the fifth payload value after the initial `AB` byte only when counting the entire packet from 1. In this document's 1-based table it is the `vibration-time` field at byte 6. The current encoder constructs: `AB mask hour minute 02 0A 02 00 slot`.
-
-Example enabled alarm packets captured from the original app:
+Example enabled alarm commands captured from the original app:
 
 - Slot 1, Monday, 07:13: `AB 02 07 0D 02 0A 02 00 01`
 - Slot 2, Wednesday + Friday, 08:26: `AB 28 08 1A 02 0A 02 00 02`
 - Slot 3, Saturday + Sunday, 09:41: `AB 41 09 29 02 0A 02 00 03`
 
-A disabled slot 2 packet was observed as `AB 28 08 1A 00 00 00 00 02`. The time, weekday mask, and slot remain; the configuration block is zeroed.
+A disabled slot 2 command was observed as `AB 28 08 1A 00 00 00 00 02`. The time, weekday mask, and slot remain; the configuration values in bytes 5–8 are zeroed.
 
 #### Weekday mask
 
@@ -288,15 +286,11 @@ Masks are combined using bitwise OR. Examples: Monday = `02`; Wednesday + Friday
 
 The current app handles an enabled alarm with no days selected by sending the current weekday bit (one-time alarm behavior). Disabled alarms retain their stored day mask. This is app behavior, not a separately decoded bracelet response.
 
-### Short `AB` event/vibration packet (8 bytes)
+### Immediate-event examples from DayDayBand
 
-DayDayBand's source uses the following 8-byte packets for event notifications, and the FT-10C physically reacts to the find-bracelet packet:
+DayDayBand's source uses the following commands for event notifications. The labels describe the source application's use; they do not prove that the FT-10C firmware distinguishes every event type identically.
 
-`AB | event/state | reserved | reserved | mode/value | repeat-count | parameter-1 | parameter-2`
-
-Observed source packets:
-
-| Use in DayDayBand source | Packet |
+| Use in DayDayBand source | Command (bytes 1–8) |
 |---|---|
 | Find bracelet | `AB 00 00 00 01 02 07 01` |
 | Incoming phone call notification | `AB 00 00 00 01 0A 02 01` |
@@ -304,37 +298,42 @@ Observed source packets:
 | QQ/WeChat notification | `AB 00 00 00 01 01 00 00` |
 | Clear/stop event | `AB 00 00 00 00 00 00 00` |
 
-The source-level event labels above describe how DayDayBand calls the methods; they do not prove that the FT-10C firmware distinguishes every event type identically.
+#### Immediate-event vibration timing and repetition: physical FT-10C tests
 
-#### Vibration timing and repetition: physical FT-10C tests
-
-For the tested short-event packets, byte 5 controls the duration of both the vibration phase and the following pause. The tested values support a scale of 0.5 seconds per unit:
+For tested immediate-event commands, byte 5 controls the duration of both the vibration phase and the following pause. The tested values support a scale of approximately 0.5 seconds per unit:
 
 | Byte 5 | Observed vibration phase | Observed pause phase | Evidence |
 |---:|---:|---:|---|
-| `01` | Short pulse | Short pause; not timed precisely | Baseline find-bracelet packet |
-| `02` | 1 second | 1 second | Direct FT-10C test |
-| `06` | 3 seconds | 3 seconds | Direct FT-10C test |
-| `08` | 4 seconds | 4 seconds | Direct FT-10C test |
-| `0A` | 5 seconds | 5 seconds | Direct FT-10C test |
+| `01` | Short pulse | Short pause; not timed precisely | Physical FT-10C test |
+| `02` | 1 second | 1 second | Physical FT-10C test |
+| `06` | 3 seconds | 3 seconds | Physical FT-10C test |
+| `08` | 4 seconds | 4 seconds | Physical FT-10C test |
+| `0A` | 5 seconds | 5 seconds | Physical FT-10C test |
 
-Byte 6 controls the number of repeated vibration/pause cycles in the tested short-event packet forms:
+Byte 6 controls the number of repeated vibration/pause cycles in the tested immediate-event commands:
 
 - `02` in `AB 00 00 00 01 02 07 01` produced two short vibration pulses.
 - `04` in `AB 00 00 00 01 04 00 00` produced four pulses.
-- `0A` produced ten vibration activations in a user alarm test; the alarm packet uses `02 0A 02 00` for bytes 5–8.
 
-The half-second scale is an interpretation consistent with all measured values listed above. Other values and boundary behavior have not been exhaustively tested.
+Other values and boundary behavior have not been exhaustively tested. In the tested immediate-event combinations, changing byte 7 among `00`, `02`, and `07`, or byte 8 between `00` and `01`, did not visibly change the vibration result. Their meanings remain unresolved.
 
-In the tested short-event combinations, changing byte 7 among `00`, `02`, and `07`, or byte 8 between `00` and `01`, did not visibly change the vibration result. This does not prove that these bytes are ignored in other event types, packet lengths, or firmware versions.
+#### Zero weekday mask and slot preservation: physical FT-10C tests
+
+Controlled tests were performed with three alarms already configured in the bracelet. Commands with byte 2 set to `00` triggered immediate vibration/event behavior rather than replacing an alarm configuration. This included tested commands with and without a ninth byte, including variants ending in `00` and `03`. All three previously configured alarms subsequently fired at their scheduled times.
+
+These tests establish that the tested commands with `day-mask = 00` do not overwrite the saved alarm slots. The ninth byte is therefore not interpreted as a slot selector in this immediate-event context. The observed omission of byte 9 from DayDayBand event commands is consistent with avoiding accidental modification of a saved alarm slot.
+
+#### Alarm-slot selector (byte 9)
+
+For alarm configuration, byte 9 selects the slot: `01`, `02`, or `03`. The original My JetSport captures and current app encoder include this byte when writing alarm settings. DayDayBand immediate-event commands omit it. Although a ninth byte was appended in controlled zero-mask event tests without changing the saved alarms, do not assume that arbitrary ninth-byte values are safe in other contexts; the confirmed slot-selector role applies to alarm configuration.
 
 ### Find-phone notification is a separate `D1` flow
 
-The phone finder should not be confused with the `AB` find-bracelet vibration command.
+The phone finder should not be confused with the `AB` find-bracelet command.
 
 - The DayDayBand source controls its find-phone feature with `D1 0A 00` / `D1 0A 01`.
 - The FT-10C sends the two-byte notification `D1 0A` on `0x33F2` when the phone-finder action is triggered.
-- The app then starts the phone-side sound/vibration alert. This notification is not an `AB` alarm-slot packet.
+- The app then starts the phone-side sound/vibration alert. This notification is not an `AB` alarm-slot command.
 
 ## Weather transfer (`CA` / `CB`) — not demonstrated on tested FT-10C
 
@@ -402,8 +401,7 @@ The timestamp is local merge metadata, not a bracelet-provided protocol field. U
 | Step history (`B2`) | Request, 18-byte record, terminator documented |
 | HR history (`E6`) | Request, 8-byte record, terminator documented |
 | BP history (`C8`) | Request, 9-byte record, terminator documented |
-| Alarm (`AB`, 9-byte form) | Packet fields and weekday mask documented; bytes 5–8 not all semantically resolved |
-| Short vibration events (`AB`, 8-byte form) | Timing/repetition tested physically; bytes 7–8 unresolved |
+| Alarm and immediate events (`AB`) | Common command family documented; context-dependent byte meanings, optional alarm-slot selector, zero-mask immediate-event behavior, and slot preservation tested on the physical FT-10C |
 | Find phone (`D1 0A`) | FT-10C notification observed; phone-side alert behavior confirmed |
 | Weather (`CA` / `CB`) | Source-derived layouts; no visible CA response on tested FT-10C; CB layout unresolved |
 | SpO2 | Investigation paused; no usable FT-10C result notification established |
