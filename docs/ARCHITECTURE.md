@@ -42,7 +42,7 @@ Notification decoding is separated from persistence and presentation. `Ft10cNoti
 
 Step history is staged as a session and committed only when a valid completion marker is received. Incomplete or invalid transfers do not replace previously stored history. Live B1 step totals and B2 history are reconciled through the step-history merge policy, which protects newer live values. HR and BP readings are stored locally; dashboard and History queries are independent repository operations.
 
-`MeasurementRepository` serializes database operations on a dedicated worker and returns results through its callback executor. The database stores measurements and hourly step data. The technical log is persisted and bounded to 500 records and 256 KB; older entries are removed automatically.
+`MeasurementRepository` serializes database operations on a dedicated worker and returns results through its callback executor. The database stores measurements and hourly step data. The technical log is persisted and bounded to 750 records and 384 KiB; older entries are removed automatically.
 
 ## Synchronization
 
