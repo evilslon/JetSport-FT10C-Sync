@@ -220,7 +220,7 @@ The current encoder sends a 19-byte packet:
 | 4–5 | Weight in kilograms, unsigned 16-bit big-endian | Confirmed by encoder |
 | 6 | Screen-on duration / screen timeout in seconds. `05` = 5 seconds; `0A` = 10 seconds | **Physically confirmed** on the tested FT-10C |
 | 7–8 | `00 00` | Source-derived constants; roles unresolved |
-| 9–10 | `27 10` | Big-endian value `10000`; likely daily step goal, based on the original app's packet value and its position in the profile packet. The field's purpose remains **provisional**; independent physical confirmation of goal-trigger behavior is not established |
+| 9–10 | Configurable daily step goal, unsigned 16-bit big-endian. `07 D0` = 2,000; `13 88` = 5,000; `27 10` = 10,000; `4E 20` = 20,000; `75 30` = 30,000 | **Physically confirmed** by changing the bracelet's progress-ring fill at an identical step count |
 | 11 | Wrist-raise screen wake: `00` disables automatic screen wake; `01` enables it | **Physically confirmed** on the tested FT-10C |
 | 12 | `FE` | Source-derived constant; role unresolved |
 | 13 | `00` | Source-derived constant; role unresolved |
@@ -230,13 +230,13 @@ The current encoder sends a 19-byte packet:
 
 The current encoder validates height 100–230 cm, weight 25–250 kg, and age 5–100 years. An `A9 00` response has been observed. The table documents what the application transmits; it does not claim that every constant/reserved byte has a decoded firmware meaning.
 
-### Physically tested A9 settings and tentative step-goal field
+### Physically tested A9 settings
 
 Controlled writes to the physical FT-10C changed one field at a time:
 
-- **Byte 6 — screen timeout:** changing `05` to `0A` changed the screen-on duration from 5 to 10 seconds. This is a physical-device observation.
-- **Byte 11 — wrist-raise wake:** `00` disabled automatic screen wake when the wrist was raised; `01` enabled it. This behavior was physically confirmed.
-- **Bytes 9–10 — probable step goal:** `27 10` is the unsigned 16-bit big-endian value 10000. Its location/value strongly suggest a step-goal setting, but this semantic assignment is still **tentative**. A previous test using a goal value of 1000 did not produce an observed goal notification; that test does not conclusively establish whether the field is or is not the goal.
+- **Byte 6 — screen timeout:** changing `05` to `0A` changed the screen-on duration from 5 to 10 seconds.
+- **Byte 11 — wrist-raise wake:** `00` disabled automatic screen wake when the wrist was raised; `01` enabled it.
+- **Bytes 9–10 — daily step goal:** this is a configurable unsigned 16-bit big-endian value. The app supports 2,000–30,000 steps in 1,000-step increments. Physical confirmation was obtained by comparing the progress ring at an identical step count: with 4,062 steps, a 10,000-step goal produced approximately 41% fill, while a 5,000-step goal produced approximately 81% fill. No separate goal-reached notification was observed; the goal is presented visually by the progress ring.
 
 Other A9 fields should not be assigned meanings solely from their constant values. In particular, changing byte 16 from `00` to `01` and byte 17 from `01` to `00` produced no visible change on the tested device; their roles remain unresolved.
 
@@ -284,7 +284,7 @@ A disabled slot 2 command was observed as `AB 28 08 1A 00 00 00 00 02`. The time
 
 Masks are combined using bitwise OR. Examples: Monday = `02`; Wednesday + Friday = `28`; Saturday + Sunday = `41`; all seven days = `7F`.
 
-The current app handles an enabled alarm with no days selected by sending the current weekday bit (one-time alarm behavior). Disabled alarms retain their stored day mask. This is app behavior, not a separately decoded bracelet response.
+The current app treats an enabled alarm with no selected weekdays as a one-time alarm. When enabled, it fixes the next occurrence date: today if the selected time is still ahead, otherwise tomorrow. Reopening Settings does not recalculate that date. Once the scheduled date and time are reached, the app disables the alarm locally and sends the disabled slot configuration to the bracelet when a connection is available; if the bracelet is unavailable, the disabled state is sent on the next connection. The saved non-zero weekday mask is retained when disabling the one-shot slot so that the command remains a slot configuration rather than a zero-mask immediate event. Selecting weekdays creates a weekly repeating alarm. The bracelet runs an already-transferred schedule independently, so the app cannot guarantee remote deactivation at the exact firing time if the phone or app is unavailable. This describes application lifecycle behavior; it is not a separately decoded bracelet response.
 
 ### Immediate-event examples from DayDayBand
 
@@ -394,14 +394,14 @@ The timestamp is local merge metadata, not a bracelet-provided protocol field. U
 |---|---|
 | GATT service / command / notification characteristics | Confirmed |
 | Display preferences (`A0`) | 12/24-hour and metric/imperial setting physically confirmed |\n| Time synchronization (`A3`) | 8-byte layout documented and used by app |
-| Profile synchronization (`A9`) | 19-byte layout documented; screen timeout and wrist-raise wake physically confirmed; bytes 9–10 are a tentative step-goal field; other constants unresolved |
+| Profile synchronization (`A9`) | 19-byte layout documented; screen timeout, wrist-raise wake, and configurable bytes 9–10 step goal physically confirmed; other constants unresolved |
 | Battery (`A2`) | Request and response path confirmed; standard Battery Service reading unreliable |
 | Heart rate (`E5`) | Start command and result notification documented |
 | Blood pressure (`C7`) | Start command and result notification documented |
 | Step history (`B2`) | Request, 18-byte record, terminator documented |
 | HR history (`E6`) | Request, 8-byte record, terminator documented |
 | BP history (`C8`) | Request, 9-byte record, terminator documented |
-| Alarm and immediate events (`AB`) | Common command family documented; context-dependent byte meanings, optional alarm-slot selector, zero-mask immediate-event behavior, and slot preservation tested on the physical FT-10C |
+| Alarm and immediate events (`AB`) | Common command family documented; context-dependent byte meanings, optional alarm-slot selector, zero-mask immediate-event behavior, slot preservation, and app-side one-shot lifecycle documented |
 | Find phone (`D1 0A`) | FT-10C notification observed; phone-side alert behavior confirmed |
 | Weather (`CA` / `CB`) | Source-derived layouts; no visible CA response on tested FT-10C; CB layout unresolved |
 | SpO2 | Investigation paused; no usable FT-10C result notification established |
