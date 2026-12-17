@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.4.14 — Documentation and alarm lifecycle corrections
+
+- Updated the English and Russian user guides with bracelet settings, one-time alarm scheduling/expiry behavior, and diagnostic-export privacy details.
+- Clarified the protocol documentation: A9 bytes 9–10 are physically confirmed as the configurable daily step goal through progress-ring behavior.
+- Documented the one-time alarm lifecycle and preserved the more extensive protocol research already present in the repository.
+- User verification: Android build and automated tests completed successfully for source checkpoint 0.7.4.14.
+
 Notable user-facing changes. Earlier development checkpoints and one-off implementation notes have been consolidated into this file; obsolete working notes are not part of the release source tree.
 
 ## 1.1.0 — 2026-12-02
