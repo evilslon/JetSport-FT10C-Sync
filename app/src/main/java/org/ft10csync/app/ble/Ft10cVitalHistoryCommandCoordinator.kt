@@ -19,7 +19,8 @@ internal class Ft10cVitalHistoryCommandCoordinator(
     private val characteristicUuid: UUID,
     private val setPendingWriteKind: (String?) -> Unit,
     private val onCommandCompleted: (String, Int, Boolean) -> Unit,
-    private val logger: (String) -> Unit
+    private val logger: (String) -> Unit,
+    private val onGattPermissionLost: (BluetoothGatt, String) -> Unit = { _, _ -> }
 ) {
     private var retry: Runnable? = null
     private var retries = 0
@@ -48,7 +49,13 @@ internal class Ft10cVitalHistoryCommandCoordinator(
             logger("VITAL HISTORY $stream: command channel busy; deferred retry $retries/$MAX_RETRIES")
             return
         }
-        val characteristic = gatt.getService(serviceUuid)?.getCharacteristic(characteristicUuid)
+        val characteristic = try {
+            gatt.getService(serviceUuid)?.getCharacteristic(characteristicUuid)
+        } catch (error: SecurityException) {
+            logger("VITAL HISTORY characteristic lookup: Bluetooth permission denied: ${error.message}")
+            onGattPermissionLost(gatt, "VITAL HISTORY characteristic lookup")
+            return
+        }
         if (characteristic == null || characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0) {
             logger("VITAL HISTORY $stream: 0x33F1 unavailable or not writable")
             return

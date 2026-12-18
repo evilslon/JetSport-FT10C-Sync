@@ -71,7 +71,9 @@ class Ft10cCommandQueueTest {
         queue.enqueue("third", byteArrayOf(3), onCompleted = { status, timedOut -> rejected += status to timedOut })
         assertEquals(1, writeCount)
         assertTrue(rejected.single().second)
+        assertTrue(queue.isBlockedUntilReconnect)
         queue.resetForNewConnection()
+        assertFalse(queue.isBlockedUntilReconnect)
         queue.enqueue("after reconnect", byteArrayOf(4))
         assertEquals(2, writeCount)
         assertTrue(queue.isBusy)
@@ -192,6 +194,7 @@ class Ft10cCommandQueueTest {
         assertEquals(1, completion.size)
         assertTrue(completion.single().second)
         assertTrue(queue.isBusy)
+        assertTrue(queue.isBlockedUntilReconnect)
         assertEquals(0, scheduler.pendingCount())
 
         queue.enqueue("blocked", byteArrayOf(3))

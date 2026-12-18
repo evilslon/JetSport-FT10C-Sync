@@ -61,12 +61,21 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.OutlinedTextField
 import org.ft10csync.app.alarm.Ft10cAlarm
+import org.ft10csync.app.Ft10cDeviceSettings
+import org.ft10csync.app.Ft10cScreenTimeoutScale
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.style.TextOverflow
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private data class TabSpec(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
@@ -91,6 +101,10 @@ fun JetSportComposeHost(
     historyState: HistoryUiState,
     historyExpanded: Boolean,
     deviceState: DeviceUiState,
+    deviceSettings: Ft10cDeviceSettings,
+    stepGoal: Int,
+    onStepGoalChanged: (Int) -> Unit,
+    onDeviceSettingsChanged: (Ft10cDeviceSettings) -> Unit,
     onHistoryRefresh: () -> Unit,
     onHistoryExpandedChanged: (Boolean) -> Unit,
     onSettingsProfile: () -> Unit,
@@ -118,13 +132,47 @@ fun JetSportComposeHost(
     timeFormat: String,
     onTimeFormatChanged: (String) -> Unit,
     alarms: List<Ft10cAlarm>,
-    onAlarmsChanged: (List<Ft10cAlarm>) -> Unit,
+    onAlarmsChanged: (List<Ft10cAlarm>) -> List<Ft10cAlarm>,
+    onAlarmLifecycleRefresh: () -> Unit,
     onChooseAlarmTime: (Int, Int, Int, (Int, Int) -> Unit) -> Unit,
     connectionWarning: String?,
     onTabSelected: (Int) -> Unit
 ) {
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(ScreenLifecycleCoordinator.TODAY_TAB_INDEX, ScreenLifecycleCoordinator.LAST_TAB_INDEX)) }
-    var alarmState by remember { mutableStateOf(alarms) }
+    var alarmState by remember(alarms) { mutableStateOf(alarms) }
+    var wallClockNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                wallClockNow = System.currentTimeMillis()
+                onAlarmLifecycleRefresh()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(alarmState) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            val nextMidnight = java.util.Calendar.getInstance().apply {
+                timeInMillis = now
+                add(java.util.Calendar.DAY_OF_YEAR, 1)
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 1)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val nextAlarm = alarmState.filter { it.enabled && it.isOneShot }
+                .mapNotNull { org.ft10csync.app.alarm.Ft10cAlarmDates.scheduledAtMillis(it) }
+                .filter { it > now }
+                .minOrNull()
+            val wakeAt = minOf(nextMidnight, nextAlarm ?: Long.MAX_VALUE)
+            delay((wakeAt - now).coerceAtLeast(1L))
+            wallClockNow = System.currentTimeMillis()
+            onAlarmLifecycleRefresh()
+        }
+    }
     var settingsActiveSection by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = selectedTab == ScreenLifecycleCoordinator.SETTINGS_TAB_INDEX && settingsActiveSection != null) {
         settingsActiveSection = null
@@ -164,7 +212,11 @@ fun JetSportComposeHost(
                     NavigationBarItem(
                         selected = selectedTab == index,
                         onClick = {
-                            if (index != selectedTab && selectedTab == ScreenLifecycleCoordinator.SETTINGS_TAB_INDEX) {
+                            // Selecting Settings always returns to its root menu, even
+                            // when the user is already inside a Settings subsection.
+                            if (index == ScreenLifecycleCoordinator.SETTINGS_TAB_INDEX ||
+                                selectedTab == ScreenLifecycleCoordinator.SETTINGS_TAB_INDEX
+                            ) {
                                 settingsActiveSection = null
                             }
                             selectedTab = index
@@ -203,7 +255,7 @@ fun JetSportComposeHost(
                     0 -> TodayComposeScreen(state = todayState, language = language)
                     1 -> HealthComposeScreen(state = todayState, language = language, dateFormat = dateFormat, timeFormat = timeFormat)
                     2 -> HistoryComposeScreen(state = historyState, language = language, dateFormat = dateFormat, timeFormat = timeFormat, expanded = historyExpanded, onRefresh = onHistoryRefresh, onExpandedChanged = onHistoryExpandedChanged)
-                    3 -> SettingsComposeScreen(state = deviceState, language = language, activeSection = settingsActiveSection, onActiveSectionChanged = { settingsActiveSection = it }, onDeviceScan = onDeviceScan, onDeviceConnect = onDeviceConnect, onDeviceDisconnect = onDeviceDisconnect, onDeviceSelected = onDeviceSelected, onProfile = onSettingsProfile, onSyncModeChanged = onSettingsSyncModeChanged, onChooseDateTime = onSettingsChooseDateTime, onSyncTime = onSettingsSyncTime, phoneFinderSoundEnabled = phoneFinderSoundEnabled, onPhoneFinderSoundChanged = onPhoneFinderSoundChanged, phoneFinderVibrationEnabled = phoneFinderVibrationEnabled, onPhoneFinderVibrationChanged = onPhoneFinderVibrationChanged, phoneFinderRingtoneLabel = phoneFinderRingtoneLabel, onChoosePhoneFinderRingtone = onChoosePhoneFinderRingtone, onExportLog = onSettingsExportLog, onLanguageChanged = onSettingsLanguageChanged, darkTheme = darkTheme, onDarkThemeChanged = onDarkThemeChanged, dateFormat = dateFormat, onDateFormatChanged = onDateFormatChanged, timeFormat = timeFormat, onTimeFormatChanged = onTimeFormatChanged, alarms = alarmState, onAlarmsChanged = { next -> alarmState = next; onAlarmsChanged(next) }, onChooseAlarmTime = onChooseAlarmTime)
+                    3 -> SettingsComposeScreen(state = deviceState, language = language, activeSection = settingsActiveSection, onActiveSectionChanged = { settingsActiveSection = it }, onDeviceScan = onDeviceScan, onDeviceConnect = onDeviceConnect, onDeviceDisconnect = onDeviceDisconnect, onDeviceSelected = onDeviceSelected, deviceSettings = deviceSettings, stepGoal = stepGoal, onStepGoalChanged = onStepGoalChanged, onDeviceSettingsChanged = onDeviceSettingsChanged, onProfile = onSettingsProfile, onSyncModeChanged = onSettingsSyncModeChanged, onChooseDateTime = onSettingsChooseDateTime, onSyncTime = onSettingsSyncTime, phoneFinderSoundEnabled = phoneFinderSoundEnabled, onPhoneFinderSoundChanged = onPhoneFinderSoundChanged, phoneFinderVibrationEnabled = phoneFinderVibrationEnabled, onPhoneFinderVibrationChanged = onPhoneFinderVibrationChanged, phoneFinderRingtoneLabel = phoneFinderRingtoneLabel, onChoosePhoneFinderRingtone = onChoosePhoneFinderRingtone, onExportLog = onSettingsExportLog, onLanguageChanged = onSettingsLanguageChanged, darkTheme = darkTheme, onDarkThemeChanged = onDarkThemeChanged, dateFormat = dateFormat, onDateFormatChanged = onDateFormatChanged, timeFormat = timeFormat, onTimeFormatChanged = onTimeFormatChanged, alarms = alarmState, onAlarmsChanged = { next -> onAlarmsChanged(next).also { alarmState = it } }, wallClockNow = wallClockNow, onChooseAlarmTime = onChooseAlarmTime)
                 }
             }
         }
@@ -231,11 +283,18 @@ private fun DeviceComposeScreen(
     onScan: () -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
-    onSelect: (String) -> Unit
+    onSelect: (String) -> Unit,
+    deviceSettings: Ft10cDeviceSettings,
+    onDeviceSettingsChanged: (Ft10cDeviceSettings) -> Unit
 ) {
     val ru = language == "ru"
+    val connectionStatus = if (state.connected) {
+        if (ru) "Браслет подключён" else "Bracelet connected"
+    } else {
+        if (ru) "Выберите браслет и подключитесь" else "Select and connect a bracelet"
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(if (ru) "УСТРОЙСТВО" else "DEVICE", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(connectionStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Button(onClick = onScan, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.scanning) { Text(if (state.scanning) { if (ru) "Идёт поиск…" else "Scanning…" } else if (ru) "НАЙТИ БРАСЛЕТ" else "FIND BRACELET") }
         Button(onClick = onConnect, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = state.canConnect) { Text(if (ru) "ПОДКЛЮЧИТЬСЯ" else "CONNECT") }
         Button(onClick = onDisconnect, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = state.connected) { Text(if (ru) "ОТКЛЮЧИТЬ БРАСЛЕТ" else "DISCONNECT BRACELET") }
@@ -256,7 +315,61 @@ private fun DeviceComposeScreen(
                 }
             }
         }
-        Text(if (state.connected) { if (ru) "Браслет подключён. Параметры синхронизации находятся во вкладке «Настройки»." else "Bracelet connected. Synchronization options are in Settings." } else { if (ru) "Выберите браслет и подключитесь. Параметры приложения находятся во вкладке «Настройки»." else "Select and connect a bracelet. App preferences are in Settings." }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Divider()
+        Text(if (ru) "НАСТРОЙКИ БРАСЛЕТА" else "BRACELET SETTINGS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text(if (ru) "Параметры сохраняются в приложении, применяются при подключении и отправляются сразу при изменении во время соединения." else "Settings are saved locally, applied on connection, and sent immediately when changed while connected.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        var timeoutSlider by remember(deviceSettings.normalizedScreenTimeoutSeconds) {
+            mutableStateOf(Ft10cScreenTimeoutScale.indexForSeconds(deviceSettings.normalizedScreenTimeoutSeconds).toFloat())
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (ru) "Время работы экрана" else "Screen timeout", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text(
+                if (ru) "${Ft10cScreenTimeoutScale.secondsAt(timeoutSlider.roundToInt())} сек." else "${Ft10cScreenTimeoutScale.secondsAt(timeoutSlider.roundToInt())} sec",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Slider(
+            value = timeoutSlider,
+            onValueChange = { timeoutSlider = it },
+            valueRange = Ft10cScreenTimeoutScale.FIRST_INDEX.toFloat()..Ft10cScreenTimeoutScale.LAST_INDEX.toFloat(),
+            steps = Ft10cScreenTimeoutScale.LAST_INDEX - 1,
+            onValueChangeFinished = {
+                val selectedSeconds = Ft10cScreenTimeoutScale.secondsAt(timeoutSlider.roundToInt())
+                if (selectedSeconds != deviceSettings.normalizedScreenTimeoutSeconds) {
+                    onDeviceSettingsChanged(deviceSettings.copy(screenTimeoutSeconds = selectedSeconds))
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("5 ${if (ru) "сек." else "sec"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("99 ${if (ru) "сек." else "sec"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (ru) "Включать экран при поднятии руки" else "Raise to wake", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = deviceSettings.raiseToWake, onCheckedChange = { onDeviceSettingsChanged(deviceSettings.copy(raiseToWake = it)) })
+        }
+        Divider()
+        Text(if (ru) "Формат времени браслета" else "Bracelet time format", style = MaterialTheme.typography.bodyMedium)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).height(44.dp).selectable(deviceSettings.normalizedTimeFormat == "H24", role = Role.RadioButton) { onDeviceSettingsChanged(deviceSettings.copy(timeFormat = "H24")) }, verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = deviceSettings.normalizedTimeFormat == "H24", onClick = { onDeviceSettingsChanged(deviceSettings.copy(timeFormat = "H24")) }); Text(if (ru) "24 часа" else "24-hour")
+            }
+            Row(Modifier.weight(1f).height(44.dp).selectable(deviceSettings.normalizedTimeFormat == "H12", role = Role.RadioButton) { onDeviceSettingsChanged(deviceSettings.copy(timeFormat = "H12")) }, verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = deviceSettings.normalizedTimeFormat == "H12", onClick = { onDeviceSettingsChanged(deviceSettings.copy(timeFormat = "H12")) }); Text(if (ru) "12 часов" else "12-hour")
+            }
+        }
+        Divider()
+        Text(if (ru) "Единицы измерения браслета" else "Bracelet measurement units", style = MaterialTheme.typography.bodyMedium)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).height(44.dp).selectable(deviceSettings.normalizedMeasurementSystem == "METRIC", role = Role.RadioButton) { onDeviceSettingsChanged(deviceSettings.copy(measurementSystem = "METRIC")) }, verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = deviceSettings.normalizedMeasurementSystem == "METRIC", onClick = { onDeviceSettingsChanged(deviceSettings.copy(measurementSystem = "METRIC")) }); Text(if (ru) "Метрическая" else "Metric")
+            }
+            Row(Modifier.weight(1f).height(44.dp).selectable(deviceSettings.normalizedMeasurementSystem == "IMPERIAL", role = Role.RadioButton) { onDeviceSettingsChanged(deviceSettings.copy(measurementSystem = "IMPERIAL")) }, verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = deviceSettings.normalizedMeasurementSystem == "IMPERIAL", onClick = { onDeviceSettingsChanged(deviceSettings.copy(measurementSystem = "IMPERIAL")) }); Text(if (ru) "Имперская" else "Imperial")
+            }
+        }
     }
 }
 
@@ -271,6 +384,10 @@ private fun SettingsComposeScreen(
     onDeviceConnect: () -> Unit,
     onDeviceDisconnect: () -> Unit,
     onDeviceSelected: (String) -> Unit,
+    deviceSettings: Ft10cDeviceSettings,
+    stepGoal: Int,
+    onStepGoalChanged: (Int) -> Unit,
+    onDeviceSettingsChanged: (Ft10cDeviceSettings) -> Unit,
     onProfile: () -> Unit,
     onSyncModeChanged: (Boolean) -> Unit,
     onChooseDateTime: () -> Unit,
@@ -290,7 +407,8 @@ private fun SettingsComposeScreen(
     timeFormat: String,
     onTimeFormatChanged: (String) -> Unit,
     alarms: List<Ft10cAlarm>,
-    onAlarmsChanged: (List<Ft10cAlarm>) -> Unit,
+    onAlarmsChanged: (List<Ft10cAlarm>) -> List<Ft10cAlarm>,
+    wallClockNow: Long,
     onChooseAlarmTime: (Int, Int, Int, (Int, Int) -> Unit) -> Unit
 ) {
     val ru = language == "ru"
@@ -351,13 +469,31 @@ private fun SettingsComposeScreen(
                         RadioButton(selected = !ru, onClick = { onLanguageChanged("en") }); Text("English")
                     }
                 }
-                "device" -> DeviceComposeScreen(state = state, language = language, onScan = onDeviceScan, onConnect = onDeviceConnect, onDisconnect = onDeviceDisconnect, onSelect = onDeviceSelected)
+                "device" -> DeviceComposeScreen(state = state, language = language, onScan = onDeviceScan, onConnect = onDeviceConnect, onDisconnect = onDeviceDisconnect, onSelect = onDeviceSelected, deviceSettings = deviceSettings, onDeviceSettingsChanged = onDeviceSettingsChanged)
                 "profile" -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (ru) "Параметры профиля используются для расчёта расстояния и калорий." else "Profile values are used to estimate distance and calories.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(onClick = onProfile, modifier = Modifier.fillMaxWidth()) { Text(if (ru) "Рост, вес, возраст и пол" else "Height, weight, age and sex") }
+                    Divider()
+                    var goalSlider by remember(stepGoal) { mutableStateOf(((stepGoal - org.ft10csync.app.Ft10cStepGoalScale.MIN_STEPS) / org.ft10csync.app.Ft10cStepGoalScale.STEP).toFloat()) }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (ru) "Цель шагомера" else "Step goal", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text("${org.ft10csync.app.Ft10cStepGoalScale.MIN_STEPS + goalSlider.roundToInt() * org.ft10csync.app.Ft10cStepGoalScale.STEP}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Slider(
+                        value = goalSlider,
+                        onValueChange = { goalSlider = it },
+                        valueRange = 0f..((org.ft10csync.app.Ft10cStepGoalScale.MAX_STEPS - org.ft10csync.app.Ft10cStepGoalScale.MIN_STEPS) / org.ft10csync.app.Ft10cStepGoalScale.STEP).toFloat(),
+                        steps = org.ft10csync.app.Ft10cStepGoalScale.SLIDER_STEPS,
+                        onValueChangeFinished = {
+                            val selectedGoal = org.ft10csync.app.Ft10cStepGoalScale.MIN_STEPS + goalSlider.roundToInt() * org.ft10csync.app.Ft10cStepGoalScale.STEP
+                            if (selectedGoal != stepGoal) onStepGoalChanged(selectedGoal)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(if (ru) "От 2 000 до 30 000 шагов · шаг 1 000" else "2,000–30,000 steps · 1,000-step increments", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 "appearance" -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (ru) "ЦВЕТОВАЯ СХЕМА" else "COLOR SCHEME", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(if (ru) "Цветовая схема оформления приложения" else "App appearance", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.fillMaxWidth().height(44.dp).selectable(!darkTheme, role = Role.RadioButton) { onDarkThemeChanged(false) }, verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = !darkTheme, onClick = { onDarkThemeChanged(false) }); Text(if (ru) "Светлая" else "Light")
                     }
@@ -395,7 +531,7 @@ private fun SettingsComposeScreen(
                     }
                 }
                 "alarms" -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (ru) "Три недельных будильника. Изменения сохраняются локально и передаются браслету при подключении." else "Three weekly alarms. Changes are saved locally and restored to the bracelet on connection.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (ru) "Три будильника: без выбранных дней — одноразовый, с выбранными днями — повторяющийся. Изменения сохраняются локально и передаются браслету при подключении." else "Three alarms: no weekdays means one-shot; selected weekdays means repeating. Changes are saved locally and restored to the bracelet on connection.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     alarms.sortedBy { it.slot }.forEach { alarm ->
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -406,9 +542,12 @@ private fun SettingsComposeScreen(
                                 OutlinedButton(onClick = { onChooseAlarmTime(alarm.slot, alarm.hour, alarm.minute) { h, m -> onAlarmsChanged(alarms.map { if (it.slot == alarm.slot) it.copy(hour = h, minute = m) else it }) } }, modifier = Modifier.fillMaxWidth()) {
                                     Text((if (ru) "Время: " else "Time: ") + if (timeFormat == "H12") java.text.SimpleDateFormat("h:mm a", Locale.US).format(java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, alarm.hour); set(java.util.Calendar.MINUTE, alarm.minute) }.time) else "%02d:%02d".format(alarm.hour, alarm.minute))
                                 }
-                                val dayLabels = if (ru) listOf("Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб") else listOf("Su", "Mo", "Tu", "We", "Th", "Fr", "Sa")
+                                // UI order is Monday-first; stored weekday IDs remain Sunday=0 ... Saturday=6.
+                                val weekdayOrder = listOf(1, 2, 3, 4, 5, 6, 0)
+                                val dayLabels = if (ru) listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс") else listOf("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
                                 Row(Modifier.fillMaxWidth()) {
-                                    dayLabels.forEachIndexed { day, label ->
+                                    dayLabels.forEachIndexed { index, label ->
+                                        val day = weekdayOrder[index]
                                         Column(
                                             modifier = Modifier.weight(1f),
                                             horizontalAlignment = Alignment.CenterHorizontally
@@ -427,7 +566,30 @@ private fun SettingsComposeScreen(
                                         }
                                     }
                                 }
-                                Text(if (alarm.weekdays.size == 7) { if (ru) "Каждый день" else "Every day" } else if (alarm.weekdays.isEmpty()) { if (ru) "Дни не выбраны" else "No days selected" } else { if (ru) "Выбранные дни" else "Selected days" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    when {
+                                        alarm.weekdays.size == 7 -> if (ru) "Каждый день" else "Every day"
+                                        alarm.weekdays.isEmpty() -> {
+                                            val date = alarm.oneShotDate?.let { raw ->
+                                                runCatching { java.text.SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(raw) }.getOrNull()?.let { parsed ->
+                                                    java.text.SimpleDateFormat(if (dateFormat == "MDY") "MM.dd.yyyy" else "dd.MM.yyyy", Locale.US).format(parsed)
+                                                }
+                                            }
+                                            if (alarm.enabled) {
+                                                val relative = when (org.ft10csync.app.alarm.Ft10cAlarmDates.relativeStatus(alarm, wallClockNow)) {
+                                                    org.ft10csync.app.alarm.Ft10cAlarmDates.OneShotStatus.TODAY -> if (ru) "Один раз — сегодня" else "Once — today"
+                                                    org.ft10csync.app.alarm.Ft10cAlarmDates.OneShotStatus.TOMORROW -> if (ru) "Один раз — завтра" else "Once — tomorrow"
+                                                    org.ft10csync.app.alarm.Ft10cAlarmDates.OneShotStatus.OVERDUE -> if (ru) "Одноразовый · срок прошёл" else "One-shot · overdue"
+                                                    else -> if (ru) "Одноразовый · дата будет назначена" else "One-shot · date pending"
+                                                }
+                                                if (date.isNullOrBlank()) relative else "$relative, $date"
+                                            } else if (ru) "Одноразовый · не активен" else "One-shot · inactive"
+                                        }
+                                        else -> if (ru) "Выбранные дни" else "Selected days"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -723,7 +885,7 @@ private fun HealthComposeScreen(state: TodayScreenState?, language: String, date
             unit = if (ru) "уд/мин" else "bpm",
             accent = Color(0xFFB23A48),
             detail = state?.heartRateTimestamp?.let { timestamp ->
-                val stamp = java.text.SimpleDateFormat(if (dateFormat == "MDY") "MM.dd.yyyy ${if (timeFormat == "H12") "h:mm:ss a" else "HH:mm:ss"}" else "dd.MM.yyyy ${if (timeFormat == "H12") "h:mm:ss a" else "HH:mm:ss"}", (if (timeFormat == "H12") Locale.US else Locale.getDefault())).format(java.util.Date(timestamp))
+                val stamp = java.text.SimpleDateFormat(if (dateFormat == "MDY") "MM.dd.yyyy ${if (timeFormat == "H12") "h:mm a" else "HH:mm"}" else "dd.MM.yyyy ${if (timeFormat == "H12") "h:mm a" else "HH:mm"}", (if (timeFormat == "H12") Locale.US else Locale.getDefault())).format(java.util.Date(timestamp))
                 if (ru) "Последнее измерение: $stamp" else "Last measurement: $stamp"
             }
                 ?: if (ru) "Ожидание измерения с браслета" else "Waiting for bracelet measurement"
@@ -734,7 +896,7 @@ private fun HealthComposeScreen(state: TodayScreenState?, language: String, date
             unit = if (ru) "мм рт. ст." else "mmHg",
             accent = Color(0xFF245A86),
             detail = state?.pressureTimestamp?.let { timestamp ->
-                val stamp = java.text.SimpleDateFormat(if (dateFormat == "MDY") "MM.dd.yyyy ${if (timeFormat == "H12") "h:mm:ss a" else "HH:mm:ss"}" else "dd.MM.yyyy ${if (timeFormat == "H12") "h:mm:ss a" else "HH:mm:ss"}", (if (timeFormat == "H12") Locale.US else Locale.getDefault())).format(java.util.Date(timestamp))
+                val stamp = java.text.SimpleDateFormat(if (dateFormat == "MDY") "MM.dd.yyyy ${if (timeFormat == "H12") "h:mm a" else "HH:mm"}" else "dd.MM.yyyy ${if (timeFormat == "H12") "h:mm a" else "HH:mm"}", (if (timeFormat == "H12") Locale.US else Locale.getDefault())).format(java.util.Date(timestamp))
                 if (ru) "Последнее измерение: $stamp" else "Last measurement: $stamp"
             }
                 ?: if (ru) "Ожидание измерения с браслета" else "Waiting for bracelet measurement"

@@ -8,6 +8,8 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import java.util.UUID
 import org.ft10csync.app.device.BraceletDeviceProfile
 import org.ft10csync.app.device.Ft10cDeviceProfile
@@ -27,6 +29,10 @@ class Ft10cGattClient(
         fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray)
         fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int)
         fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int)
+        /** Called whenever this client retires a GATT instance, including explicit closes. */
+        fun onGattClosed(gatt: BluetoothGatt)
+        /** A protected BluetoothGatt operation failed because BLUETOOTH_CONNECT was unavailable. */
+        fun onGattPermissionLost(gatt: BluetoothGatt, operation: String) = Unit
     }
 
     @Volatile
@@ -39,76 +45,122 @@ class Ft10cGattClient(
     @Volatile private var lastGattEvent: String = "none"
     @Volatile private var lastGattEventAtMs: Long? = null
 
+    // Android may invoke BluetoothGattCallback methods on an unspecified background
+    // thread when connectGatt(..., TRANSPORT_LE) is used. All callback state changes
+    // and listener dispatch are therefore serialized onto the main looper.
+    private val callbackHandler = Handler(Looper.getMainLooper())
+
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-            if (gatt !== g) {
-                listenerLog("BLE LIFECYCLE stale GATT connection callback: device=${safeAddress(g)}, status=$status (${statusNameForDiagnostics(status)}), state=$newState, currentGATT=${gatt?.let { System.identityHashCode(it) } ?: "none"}, callbackGATT=${System.identityHashCode(g)}, disconnectIntent=${disconnectIntent ?: "none/unknown"}")
-                if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                    try {
-                        g.close()
-                    } catch (e: SecurityException) {
-                        listenerLog("BLE LIFECYCLE stale callback cleanup permission denied: ${e.message}")
-                    } catch (e: Exception) {
-                        listenerLog("BLE LIFECYCLE stale callback cleanup exception=${e.javaClass.simpleName}:${e.message}")
-                    }
-                }
-                return
-            }
-            if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                val intent = disconnectIntent
-                val intentAge = disconnectIntentAtMs?.let { System.currentTimeMillis() - it }
-                val sessionDuration = sessionConnectedAtMs?.let { System.currentTimeMillis() - it }
-                listenerLog("BLE LIFECYCLE DISCONNECT CALLBACK: status=$status (${statusNameForDiagnostics(status)}), state=$newState, device=${safeAddress(g)}, localDisconnectIntent=${intent ?: "NONE (unexpected/system/remote indistinguishable)"}, intentAgeMs=${intentAge ?: "n/a"}, sessionDurationMs=${sessionDuration ?: "n/a"}, lastEvent=$lastGattEvent, lastEventAgeMs=${lastGattEventAtMs?.let { System.currentTimeMillis()-it } ?: "n/a"}, gattIdentity=${System.identityHashCode(g)}")
-                // Keep the object available to the listener during its callback; close afterwards.
-                listener.onConnectionStateChange(g, status, newState)
-                closeIfCurrent(g, "disconnect callback cleanup")
-                disconnectIntent = null
-                disconnectIntentAtMs = null
-                return
-            }
-            if (newState == BluetoothProfile.STATE_CONNECTED && gatt === g) {
-                sessionConnectedAtMs = System.currentTimeMillis()
-                lastGattEvent = "CONNECTED callback"
-                lastGattEventAtMs = sessionConnectedAtMs
-                listenerLog("BLE LIFECYCLE session connected: identity=${System.identityHashCode(g)}, device=${safeAddress(g)}")
-                listener.onConnectionStateChange(g, status, newState)
-                try {
-                    val started = g.discoverServices()
-                    listenerLog("GATT discoverServices() called: accepted=$started")
-                } catch (e: SecurityException) {
-                    listenerLog("GATT discoverServices(): SecurityException: ${e.message}")
-                } catch (e: Exception) {
-                    listenerLog("GATT discoverServices(): ${e.javaClass.simpleName}: ${e.message}")
-                }
-                return
-            }
-            listener.onConnectionStateChange(g, status, newState)
+            callbackHandler.post { handleConnectionStateChange(g, status, newState) }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            if (gatt === g) { recordEvent("services-discovered status=$status"); listener.onServicesDiscovered(g, status) }
-            else listenerLog("GATT callback from stale session ignored: device=${safeAddress(g)} services-discovered status=$status")
+            callbackHandler.post {
+                if (gatt === g) {
+                    recordEvent("services-discovered status=$status")
+                    listener.onServicesDiscovered(g, status)
+                } else {
+                    listenerLog("GATT callback from stale session ignored: device=${safeAddress(g)} services-discovered status=$status")
+                }
+            }
         }
 
         @Deprecated("Deprecated by Android 13; retained for API 23–32")
         override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
-            if (gatt === g) { recordEvent("notify ${characteristic.uuid}"); listener.onCharacteristicChanged(g, characteristic, characteristic.value ?: byteArrayOf()) }
-            else listenerLog("GATT callback from stale session ignored: device=${safeAddress(g)} notify=${characteristic.uuid}")
+            // Read/copy the mutable characteristic value before leaving the platform callback.
+            val value = characteristic.value?.copyOf() ?: byteArrayOf()
+            callbackHandler.post { handleCharacteristicChanged(g, characteristic, value) }
         }
 
-        override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
-            if (gatt === g) { recordEvent("notify ${characteristic.uuid}"); listener.onCharacteristicChanged(g, characteristic, value.copyOf()) }
-            else listenerLog("GATT callback from stale session ignored: device=${safeAddress(g)} notify=${characteristic.uuid}")
+        override fun onCharacteristicChanged(
+            g: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray
+        ) {
+            val copiedValue = value.copyOf()
+            callbackHandler.post { handleCharacteristicChanged(g, characteristic, copiedValue) }
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-            if (gatt === g) { recordEvent("write ${characteristic.uuid} status=$status"); listener.onCharacteristicWrite(g, characteristic, status) }
-            else listenerLog("GATT callback from stale session ignored: device=${safeAddress(g)} write=${characteristic.uuid} status=$status")
+            callbackHandler.post {
+                if (gatt === g) {
+                    recordEvent("write ${characteristic.uuid} status=$status")
+                    listener.onCharacteristicWrite(g, characteristic, status)
+                } else {
+                    listenerLog("GATT callback from stale session ignored: device=${safeAddress(g)} write=${characteristic.uuid} status=$status")
+                }
+            }
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
-            if (gatt === g) { recordEvent("descriptor-write ${descriptor.uuid} status=$status"); listener.onDescriptorWrite(g, descriptor, status) }
-            else listenerLog("GATT callback from stale session ignored: device=${safeAddress(g)} descriptor=${descriptor.uuid} status=$status")
+            callbackHandler.post {
+                if (gatt === g) {
+                    recordEvent("descriptor-write ${descriptor.uuid} status=$status")
+                    listener.onDescriptorWrite(g, descriptor, status)
+                } else {
+                    listenerLog("GATT callback from stale session ignored: device=${safeAddress(g)} descriptor=${descriptor.uuid} status=$status")
+                }
+            }
+        }
+    }
+
+    private fun handleConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+        if (gatt !== g) {
+            listenerLog("BLE LIFECYCLE stale GATT connection callback: device=${safeAddress(g)}, status=$status (${statusNameForDiagnostics(status)}), state=$newState, currentGATT=${gatt?.let { System.identityHashCode(it) } ?: "none"}, callbackGATT=${System.identityHashCode(g)}, disconnectIntent=${disconnectIntent ?: "none/unknown"}")
+            if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                try {
+                    g.close()
+                } catch (e: SecurityException) {
+                    listenerLog("BLE LIFECYCLE stale callback cleanup permission denied: ${e.message}")
+                } catch (e: Exception) {
+                    listenerLog("BLE LIFECYCLE stale callback cleanup exception=${e.javaClass.simpleName}:${e.message}")
+                }
+            }
+            return
+        }
+        if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+            val intent = disconnectIntent
+            val intentAge = disconnectIntentAtMs?.let { System.currentTimeMillis() - it }
+            val sessionDuration = sessionConnectedAtMs?.let { System.currentTimeMillis() - it }
+            listenerLog("BLE LIFECYCLE DISCONNECT CALLBACK: status=$status (${statusNameForDiagnostics(status)}), state=$newState, device=${safeAddress(g)}, localDisconnectIntent=${intent ?: "NONE (unexpected/system/remote indistinguishable)"}, intentAgeMs=${intentAge ?: "n/a"}, sessionDurationMs=${sessionDuration ?: "n/a"}, lastEvent=$lastGattEvent, lastEventAgeMs=${lastGattEventAtMs?.let { System.currentTimeMillis()-it } ?: "n/a"}, gattIdentity=${System.identityHashCode(g)}")
+            // Keep the object available to the listener during its callback; close afterwards.
+            listener.onConnectionStateChange(g, status, newState)
+            closeIfCurrent(g, "disconnect callback cleanup")
+            disconnectIntent = null
+            disconnectIntentAtMs = null
+            return
+        }
+        if (newState == BluetoothProfile.STATE_CONNECTED) {
+            sessionConnectedAtMs = System.currentTimeMillis()
+            lastGattEvent = "CONNECTED callback"
+            lastGattEventAtMs = sessionConnectedAtMs
+            listenerLog("BLE LIFECYCLE session connected: identity=${System.identityHashCode(g)}, device=${safeAddress(g)}")
+            listener.onConnectionStateChange(g, status, newState)
+            try {
+                val started = g.discoverServices()
+                listenerLog("GATT discoverServices() called: accepted=$started")
+            } catch (e: SecurityException) {
+                listenerLog("GATT discoverServices(): SecurityException: ${e.message}")
+                listener.onGattPermissionLost(g, "discoverServices")
+            } catch (e: Exception) {
+                listenerLog("GATT discoverServices(): ${e.javaClass.simpleName}: ${e.message}")
+            }
+            return
+        }
+        listener.onConnectionStateChange(g, status, newState)
+    }
+
+    private fun handleCharacteristicChanged(
+        g: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        value: ByteArray
+    ) {
+        if (gatt === g) {
+            recordEvent("notify ${characteristic.uuid}")
+            listener.onCharacteristicChanged(g, characteristic, value)
+        } else {
+            listenerLog("GATT callback from stale session ignored: device=${safeAddress(g)} notify=${characteristic.uuid}")
         }
     }
 
@@ -146,21 +198,21 @@ class Ft10cGattClient(
 
     /** Enables notifications for the supplied model profile using the Android-version-appropriate API. */
     fun enableNotifications(g: BluetoothGatt, profile: BraceletDeviceProfile): Boolean {
-        val characteristic = g.getService(profile.serviceUuid)?.getCharacteristic(profile.notifyCharacteristicUuid)
-        if (characteristic == null) {
-            listenerLog("${profile.displayName}: notify characteristic ${profile.notifyCharacteristicUuid} not found; subscription skipped")
-            return false
-        }
-        if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY == 0) {
-            listenerLog("${profile.displayName}: ${profile.notifyCharacteristicUuid} does not declare NOTIFY; subscription skipped")
-            return false
-        }
-        val descriptor = characteristic.getDescriptor(CCCD_UUID)
-        if (descriptor == null) {
-            listenerLog("${profile.displayName}: CCCD 0x2902 is missing")
-            return false
-        }
         return try {
+            val characteristic = g.getService(profile.serviceUuid)?.getCharacteristic(profile.notifyCharacteristicUuid)
+            if (characteristic == null) {
+                listenerLog("${profile.displayName}: notify characteristic ${profile.notifyCharacteristicUuid} not found; subscription skipped")
+                return false
+            }
+            if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY == 0) {
+                listenerLog("${profile.displayName}: ${profile.notifyCharacteristicUuid} does not declare NOTIFY; subscription skipped")
+                return false
+            }
+            val descriptor = characteristic.getDescriptor(CCCD_UUID)
+            if (descriptor == null) {
+                listenerLog("${profile.displayName}: CCCD 0x2902 is missing")
+                return false
+            }
             val localEnabled = g.setCharacteristicNotification(characteristic, true)
             listenerLog("${profile.notifyCharacteristicUuid}: local notification enablement=$localEnabled")
             if (!localEnabled) return false
@@ -175,7 +227,8 @@ class Ft10cGattClient(
             listenerLog("${profile.notifyCharacteristicUuid}: CCCD 0x2902 write requested, result=$result")
             result == BluetoothGatt.GATT_SUCCESS
         } catch (e: SecurityException) {
-            listenerLog("${profile.notifyCharacteristicUuid}: permission missing for notification subscription: ${e.message}")
+            listenerLog("${profile.notifyCharacteristicUuid}: permission missing during notification subscription: ${e.message}")
+            listener.onGattPermissionLost(g, "enableNotifications")
             false
         } catch (e: Exception) {
             listenerLog("${profile.notifyCharacteristicUuid}: failed to enable notifications ${e.javaClass.simpleName}: ${e.message}")
@@ -194,6 +247,7 @@ class Ft10cGattClient(
         disconnectIntentAtMs = System.currentTimeMillis()
         listenerLog("BLE LIFECYCLE disconnectAndClose requested: device=${old?.let(::safeAddress) ?: "none"}, caller=${callerTrace()}")
         gatt = null
+        old?.let { listener.onGattClosed(it) }
         try {
             old?.disconnect()
         } catch (e: SecurityException) {
@@ -217,6 +271,7 @@ class Ft10cGattClient(
         disconnectIntentAtMs = System.currentTimeMillis()
         listenerLog("BLE LIFECYCLE close requested: device=${old?.let(::safeAddress) ?: "none"}, caller=${callerTrace()}")
         gatt = null
+        old?.let { listener.onGattClosed(it) }
         try {
             old?.close()
         } catch (e: SecurityException) {
@@ -233,6 +288,7 @@ class Ft10cGattClient(
             if (gatt === g) {
                 listenerLog("BLE LIFECYCLE closeIfCurrent: reason=$reason, device=${safeAddress(g)}, caller=${callerTrace()}")
                 gatt = null
+                listener.onGattClosed(g)
                 try {
                     g.close()
                 } catch (e: SecurityException) {

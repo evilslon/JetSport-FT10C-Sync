@@ -3,6 +3,7 @@ package org.ft10csync.app
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import org.ft10csync.app.protocol.Ft10cStepRecord
 import org.ft10csync.app.protocol.Ft10cHrHistoryRecord
@@ -56,7 +57,8 @@ class MeasurementDatabase(context: Context) : SQLiteOpenHelper(context, "jetspor
             put("value2", value2)
             put("measured_at", timestamp)
         }
-        writableDatabase.insert("measurements", null, values)
+        val insertedId = writableDatabase.insert("measurements", null, values)
+        if (insertedId == -1L) throw SQLiteException("Failed to insert $type measurement")
     }
 
     fun latest(type: String, limit: Int): List<MeasurementEntry> = query(
@@ -76,11 +78,21 @@ class MeasurementDatabase(context: Context) : SQLiteOpenHelper(context, "jetspor
             put("hour_start", hourStart); put("day_key", dayKey); put("steps", steps)
             put("live_updated_at", liveUpdatedAtMs)
         }
-        writableDatabase.insertWithOnConflict("step_hours", null, values, SQLiteDatabase.CONFLICT_IGNORE).let { inserted ->
-            if (inserted == -1L) writableDatabase.execSQL(
-                "UPDATE step_hours SET day_key=?, steps=?, live_updated_at=? WHERE hour_start=?",
-                arrayOf(dayKey, steps, liveUpdatedAtMs, hourStart)
+        val insertedId = writableDatabase.insertWithOnConflict(
+            "step_hours", null, values, SQLiteDatabase.CONFLICT_IGNORE
+        )
+        if (insertedId == -1L) {
+            val updatedRows = writableDatabase.update(
+                "step_hours",
+                ContentValues().apply {
+                    put("day_key", dayKey)
+                    put("steps", steps)
+                    put("live_updated_at", liveUpdatedAtMs)
+                },
+                "hour_start=?",
+                arrayOf(hourStart.toString())
             )
+            if (updatedRows == 0) throw SQLiteException("Failed to upsert live step hour $hourStart")
         }
     }
 

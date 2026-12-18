@@ -34,7 +34,9 @@ internal class Ft10cGattSessionEventHandler(
     private val onDisconnected: (BluetoothGatt) -> Unit,
     private val onUnknownProfile: (BluetoothGatt) -> Unit,
     private val onMatchedProfile: (BluetoothGatt, BraceletDeviceProfile, Boolean, Boolean) -> Unit,
-    private val onNotification: (UUID, ByteArray) -> Unit
+    private val onNotification: (BluetoothGatt, UUID, ByteArray) -> Unit,
+    private val isCurrentGatt: (BluetoothGatt) -> Boolean,
+    private val onGattPermissionLost: (BluetoothGatt, String) -> Unit = { _, _ -> }
 ) {
     private data class PendingSubscription(
         val profile: BraceletDeviceProfile,
@@ -63,52 +65,65 @@ internal class Ft10cGattSessionEventHandler(
     }
 
     fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-        logger("GATT callback device=${addressOf(gatt)}: services-discovered status=$status (${statusName(status)}); serviceCount=${gatt.services.size}")
-        gatt.services.forEach { service ->
-            logger("SERVICE ${service.uuid}")
-            service.characteristics.forEach { characteristic ->
-                logger(" CHAR ${characteristic.uuid} properties=${properties(characteristic.properties)}")
+        try {
+            val services = gatt.services
+            logger("GATT callback device=${addressOf(gatt)}: services-discovered status=$status (${statusName(status)}); serviceCount=${services.size}")
+            services.forEach { service ->
+                logger("SERVICE ${service.uuid}")
+                service.characteristics.forEach { characteristic ->
+                    logger(" CHAR ${characteristic.uuid} properties=${properties(characteristic.properties)}")
+                }
             }
-        }
-        if (status != BluetoothGatt.GATT_SUCCESS) return
+            if (status != BluetoothGatt.GATT_SUCCESS) return
 
-        // Keep service-to-characteristic ownership intact. A device must expose
-        // both required FT-10C characteristics under the expected primary service.
-        val discoveredServices = gatt.services.associate { service ->
-            service.uuid to service.characteristics.map { it.uuid }.toSet()
-        }
-        val matchedProfile = profileRegistry.findForGatt(discoveredServices)
+            // Keep service-to-characteristic ownership intact. A device must expose
+            // both required FT-10C characteristics under the expected primary service.
+            val discoveredServices = services.associate { service ->
+                service.uuid to service.characteristics.map { it.uuid }.toSet()
+            }
+            val matchedProfile = profileRegistry.findForGatt(discoveredServices)
 
-        if (matchedProfile == null) {
-            markUnknown(addressOf(gatt))
-            logger("DEVICE PROFILE: no registered profile matches this GATT layout; no model-specific commands will be sent; closing unsupported GATT connection")
-            uiEvents.dispatch(BleUiEvent.UnsupportedGattDevice(addressOf(gatt)))
-            onUnknownProfile(gatt)
-            return
-        }
+            if (matchedProfile == null) {
+                markUnknown(addressOf(gatt))
+                logger("DEVICE PROFILE: no registered profile matches this GATT layout; no model-specific commands will be sent; closing unsupported GATT connection")
+                uiEvents.dispatch(BleUiEvent.UnsupportedGattDevice(addressOf(gatt)))
+                onUnknownProfile(gatt)
+                return
+            }
 
-        markReady(addressOf(gatt), matchedProfile.modelId)
-        logger("DEVICE PROFILE: matched ${matchedProfile.displayName} (${matchedProfile.modelId}); identity confirmed by GATT UUIDs, not by Bluetooth name or MAC")
-        val subscriptionStarted = enableNotifications(gatt, matchedProfile)
+            logger("DEVICE PROFILE: matched ${matchedProfile.displayName} (${matchedProfile.modelId}); identity confirmed by GATT UUIDs, not by Bluetooth name or MAC")
+            clearPendingSubscription(gatt, "restarting subscription")
+            val subscriptionStarted = enableNotifications(gatt, matchedProfile)
+            // A permission-loss callback may have retired this GATT synchronously.
+            if (!isCurrentGatt(gatt)) return
 
-        val timeCharacteristic = gatt.getService(timeServiceUuid)
-            ?.getCharacteristic(timeWriteCharacteristicUuid)
-        val timeWriteAvailable = timeCharacteristic != null &&
-            timeCharacteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0
-        if (!subscriptionStarted) {
-            logger("GATT subscription: request could not be started; dependent workflow withheld")
-            return
+            val timeCharacteristic = gatt.getService(timeServiceUuid)
+                ?.getCharacteristic(timeWriteCharacteristicUuid)
+            val timeWriteAvailable = timeCharacteristic != null &&
+                timeCharacteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0
+            if (!subscriptionStarted) {
+                logger("GATT subscription: Notification subscription could not be started; dependent workflow withheld")
+                uiEvents.dispatch(BleUiEvent.GattSubscriptionFailed(addressOf(gatt)))
+                return
+            }
+            val timeout = Runnable {
+                val pending = pendingSubscriptions.remove(gatt) ?: return@Runnable
+                if (!isCurrentGatt(gatt)) {
+                    logger("GATT subscription timeout ignored: stale session device=${addressOf(gatt)}")
+                    return@Runnable
+                }
+                val reason = "CCCD confirmation was not received within ${SUBSCRIPTION_TIMEOUT_MS}ms"
+                logger("GATT subscription TIMEOUT: ${pending.profile.notifyCharacteristicUuid}; $reason")
+                uiEvents.dispatch(BleUiEvent.GattSubscriptionFailed(addressOf(gatt)))
+            }
+            pendingSubscriptions[gatt] = PendingSubscription(matchedProfile, timeCharacteristic != null, timeWriteAvailable, timeout)
+            mainHandler.postDelayed(timeout, SUBSCRIPTION_TIMEOUT_MS)
+            logger("GATT subscription PENDING: CCCD confirmation required before sync workflow")
+        } catch (error: SecurityException) {
+            logger("GATT services-discovered: Bluetooth permission lost while inspecting GATT services: ${error.message}")
+            onGattPermissionLost(gatt, "onServicesDiscovered")
         }
-        clearPendingSubscription(gatt, "replaced")
-        val timeout = Runnable {
-            val pending = pendingSubscriptions.remove(gatt) ?: return@Runnable
-            logger("GATT subscription TIMEOUT: ${pending.profile.notifyCharacteristicUuid}; CCCD confirmation not received within ${SUBSCRIPTION_TIMEOUT_MS}ms")
-        }
-        pendingSubscriptions[gatt] = PendingSubscription(matchedProfile, timeCharacteristic != null, timeWriteAvailable, timeout)
-        mainHandler.postDelayed(timeout, SUBSCRIPTION_TIMEOUT_MS)
-        logger("GATT subscription PENDING: CCCD write callback required before sync workflow")
     }
-
 
     fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
         if (descriptor.uuid != cccdUuid) return
@@ -117,10 +132,13 @@ internal class Ft10cGattSessionEventHandler(
         mainHandler.removeCallbacks(pending.timeout)
         pendingSubscriptions.remove(gatt)
         if (status != BluetoothGatt.GATT_SUCCESS) {
-            logger("GATT subscription FAILED: CCCD status=$status; dependent workflow withheld")
+            val reason = "CCCD write failed (status=$status)"
+            logger("GATT subscription FAILED: $reason; dependent workflow withheld")
+            uiEvents.dispatch(BleUiEvent.GattSubscriptionFailed(addressOf(gatt)))
             return
         }
         logger("GATT subscription CONFIRMED: ${pending.profile.notifyCharacteristicUuid}; starting connection workflow")
+        markReady(addressOf(gatt), pending.profile.modelId)
         uiEvents.dispatch(BleUiEvent.GattProfileReady(
             modelId = pending.profile.modelId,
             timeCharacteristicFound = pending.timeCharacteristicFound,
@@ -129,6 +147,15 @@ internal class Ft10cGattSessionEventHandler(
         onMatchedProfile(gatt, pending.profile, pending.timeCharacteristicFound, pending.timeWriteAvailable)
     }
 
+
+    /** Cancels any CCCD timeout as soon as the owning GATT instance is retired. */
+    fun onGattClosed(gatt: BluetoothGatt) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            clearPendingSubscription(gatt, "GATT closed")
+        } else {
+            mainHandler.post { clearPendingSubscription(gatt, "GATT closed") }
+        }
+    }
 
     private fun clearPendingSubscription(gatt: BluetoothGatt, reason: String) {
         pendingSubscriptions.remove(gatt)?.let {
@@ -142,8 +169,12 @@ internal class Ft10cGattSessionEventHandler(
         characteristic: BluetoothGattCharacteristic,
         value: ByteArray
     ) {
+        if (!isCurrentGatt(gatt)) {
+            logger("GATT callback: ignored notification from stale session device=${addressOf(gatt)}")
+            return
+        }
         logger("GATT callback device=${addressOf(gatt)}: NOTIFY ${characteristic.uuid} bytes=${value.size}")
-        onNotification(characteristic.uuid, value.copyOf())
+        onNotification(gatt, characteristic.uuid, value.copyOf())
     }
     companion object { private const val SUBSCRIPTION_TIMEOUT_MS = 8_000L }
 }

@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0 — 2026-12-18
+
+### Firmware identification and diagnostics
+- Added automatic FT-10C firmware-version identification using command `A1` once per confirmed GATT session.
+- Serialized the request through the existing BLE command queue.
+- Validated the response marker and printable ASCII payload (1–32 bytes) before logging the firmware identifier.
+- Ignored stale-session responses; malformed responses are reported without being treated as a version.
+- Added unit tests for valid and malformed firmware-version payloads.
+- Removed the development test-build identifier from the application screen.
+
+### Release metadata
+- Android `versionName`: `1.2.0`; `versionCode`: `173`.
+- Source is based on checkpoint `0.7.4.14`, with the A1 firmware-version logging addition.
+
 ## 0.7.4.14 — Documentation and alarm lifecycle corrections
 
 - Updated the English and Russian user guides with bracelet settings, one-time alarm scheduling/expiry behavior, and diagnostic-export privacy details.
@@ -40,3 +54,5 @@ Notable user-facing changes. Earlier development checkpoints and one-off impleme
 
 ## 0.7.3.5 — Settings refinement
 - Refined alarm weekday layout and Settings navigation behavior.
+
+Notable user-facing changes. Earlier development checkpoints and one-off implementation notes have been consolidated into this file; obsolete working notes are not part of the release source tree.

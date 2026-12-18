@@ -7,10 +7,10 @@ import kotlinx.coroutines.flow.asSharedFlow
 
 /** Immutable BLE-to-presentation events. Payloads contain decoded values, never Android GATT objects. */
 sealed class BleUiEvent {
-    data object TechnicalLogChanged : BleUiEvent()
     data object PhoneFinderActivated : BleUiEvent()
     data class PhoneFinderAlertChanged(val active: Boolean) : BleUiEvent()
     data object BlePermissionsRequired : BleUiEvent()
+    data class GattPermissionLost(val address: String, val operation: String) : BleUiEvent()
     data class TimeSyncStatus(val message: String) : BleUiEvent()
     data class CanSyncTimeChanged(val enabled: Boolean) : BleUiEvent()
     data class TimeWriteCompleted(val status: Int, val timedOut: Boolean, val connected: Boolean) : BleUiEvent()
@@ -22,12 +22,14 @@ sealed class BleUiEvent {
         val timeCharacteristicFound: Boolean,
         val timeWriteAvailable: Boolean
     ) : BleUiEvent()
+    data class GattSubscriptionFailed(val address: String) : BleUiEvent()
     data class GattConnectTimedOut(val address: String) : BleUiEvent()
     data class GattServiceDiscoveryTimedOut(val address: String) : BleUiEvent()
     data class GattServiceDiscoveryFailed(val address: String, val status: Int) : BleUiEvent()
     data class LiveDayChanged(val dayKey: String) : BleUiEvent()
     data class LiveStepsChanged(val count: Int) : BleUiEvent()
     data class HistoryCommitted(val recordCount: Int) : BleUiEvent()
+    data class VitalHistoryCommitted(val recordCount: Int) : BleUiEvent()
     data class HistoryProgress(val receivedRecords: Int) : BleUiEvent()
     data class BatteryReceived(val percent: Int) : BleUiEvent()
     data class HeartRateReceived(val bpm: Int, val time: String) : BleUiEvent()
@@ -47,10 +49,21 @@ internal class BleUiEventDispatcher {
         extraBufferCapacity = 64,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
+    private val mutableTechnicalLogChanges = MutableSharedFlow<Unit>(
+        replay = 0,
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
 
     val events: SharedFlow<BleUiEvent> = mutableEvents.asSharedFlow()
+    val technicalLogChanges: SharedFlow<Unit> = mutableTechnicalLogChanges.asSharedFlow()
 
     fun dispatch(event: BleUiEvent) {
         mutableEvents.tryEmit(event)
+    }
+
+    /** High-frequency log refreshes use their own conflated stream. */
+    fun dispatchTechnicalLogChanged() {
+        mutableTechnicalLogChanges.tryEmit(Unit)
     }
 }

@@ -1,4 +1,4 @@
-## JetSport FT-10C Sync 1.1.0
+## JetSport FT-10C Sync 1.2.0
 
 ### Changes
 - See [CHANGELOG.md](../CHANGELOG.md).
@@ -12,7 +12,7 @@
 - [ ] Android Studio build
 - [ ] JVM unit tests
 - [ ] Install APK produced from this exact tag
-- [ ] BLE connection and time synchronization
+- [ ] BLE connection, time synchronization, and A1 firmware-version logging
 - [ ] Steps, battery, HR/BP, and history
 - [ ] Alarms and phone finder
 - [ ] English/Russian localization and 12/24-hour display

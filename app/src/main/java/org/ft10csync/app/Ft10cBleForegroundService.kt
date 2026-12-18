@@ -71,11 +71,14 @@ class Ft10cBleForegroundService : Service() {
                     }
                     is BleUiEvent.GattConnected -> showConnectedNotification()
                     is BleUiEvent.GattDisconnected,
+                    is BleUiEvent.GattPermissionLost,
                     is BleUiEvent.UnsupportedGattDevice,
                     is BleUiEvent.GattConnectTimedOut,
                     is BleUiEvent.GattServiceDiscoveryTimedOut,
                     is BleUiEvent.GattServiceDiscoveryFailed -> {
-                        if (event is BleUiEvent.GattDisconnected) core.phoneFinderAlert.stop("BLE connection lost")
+                        if (event is BleUiEvent.GattDisconnected || event is BleUiEvent.GattPermissionLost) {
+                            core.phoneFinderAlert.stop("BLE connection lost")
+                        }
                         stopBleForeground()
                         if (!isBound) {
                             // A short grace period prevents a configuration-change

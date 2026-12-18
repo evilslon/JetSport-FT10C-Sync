@@ -1,6 +1,6 @@
 # JetSport FT-10C Sync
 
-**JetSport FT-10C Sync 1.1.0** is an independent Android application for local Bluetooth Low Energy (BLE) communication with the JetSport FT-10C smart bracelet. It was created to keep essential bracelet functions usable without relying on the manufacturer's unavailable online services.
+**JetSport FT-10C Sync 1.2.0** is an independent Android application for local Bluetooth Low Energy (BLE) communication with the JetSport FT-10C smart bracelet. It was created to keep essential bracelet functions usable without relying on the manufacturer's unavailable online services.
 
 > **Compatibility:** The application is designed and tested primarily with the JetSport FT-10C. Compatibility with other bracelet models is not established. Protocol details are reverse-engineered observations, not an official specification.
 
@@ -9,6 +9,7 @@
 - Discover and connect to FT-10C bracelets over BLE.
 - Synchronize bracelet date and time automatically on connection or manually.
 - Choose 24-hour or 12-hour (AM/PM) time display and DMY or MDY date display.
+- Configure FT-10C screen timeout (5–99 seconds) with a compact non-linear slider, Raise to Wake, bracelet time format, and Metric/Imperial units.
 - Display daily steps, distance, calories, and bracelet battery level.
 - Receive and store heart-rate and blood-pressure measurements.
 - Import and review step, heart-rate, and blood-pressure history where supported by the bracelet protocol.
@@ -17,7 +18,7 @@
 - Use the phone-finder signal feature.
 - Keep the BLE session alive with an Android connected-device foreground service.
 - Use the interface in English or Russian, with light and dark themes.
-- Inspect and export bounded technical diagnostics.
+- Inspect and export bounded technical diagnostics, including the detected bracelet firmware version.
 - Store measurements and history locally; no manufacturer account or cloud service is required.
 
 ## Screenshots
@@ -47,6 +48,10 @@
 ## Screens and navigation
 
 The main navigation contains **Today**, **Health**, **History**, and **Settings**. Device connection and device-specific controls are available from Settings. Settings pages support vertical scrolling so the interface remains usable on devices with smaller displays.
+
+## Diagnostic export privacy
+
+The exported technical journal is plain text. Before sharing it, review and redact any device MAC address, BLE details, user-profile values, heart-rate or blood-pressure readings, and raw BLE packets it may contain.
 
 ## Build requirements
 
@@ -109,7 +114,7 @@ gradle/              Gradle Wrapper configuration
 - [FT-10C protocol notes](docs/FT10C_PROTOCOL.md)
 - [User guide (English)](docs/USER_GUIDE.md)
 - [Руководство пользователя (русский)](docs/USER_GUIDE_RU.md)
-- [Release notes 1.1.0](RELEASE_NOTES_1.1.0.md)
+- [Release notes 1.2.0](RELEASE_NOTES_1.2.0.md)
 - [Release checklist](docs/RELEASE_CHECKLIST.md)
 - [GitHub release guide](docs/GITHUB_RELEASE_GUIDE.md)
 - [Contributing](CONTRIBUTING.md)

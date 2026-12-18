@@ -10,8 +10,7 @@ import java.util.UUID
 
 /**
  * Owns the FT-10C A3 time-write workflow independently of Activity UI.
- * The current Activity still supplies session facts and presentation callbacks;
- * the command can later move with the GATT runtime without changing its packet.
+ * The application-owned BLE runtime supplies session facts and presentation callbacks.
  */
 internal class Ft10cTimeCommandCoordinator(
     private val handler: Handler,
@@ -29,7 +28,8 @@ internal class Ft10cTimeCommandCoordinator(
     private val onCommandCompleted: (String, Int, Boolean) -> Unit,
     private val onStatus: (String) -> Unit,
     private val onCanSyncTimeChanged: (Boolean) -> Unit,
-    private val logger: (String) -> Unit
+    private val logger: (String) -> Unit,
+    private val onGattPermissionLost: (BluetoothGatt, String) -> Unit = { _, _ -> }
 ) {
     private var retry: Runnable? = null
 
@@ -48,6 +48,11 @@ internal class Ft10cTimeCommandCoordinator(
             logger("TIME SYNC: previous write has not completed yet")
             return
         }
+        if (commandChannel.isBlockedUntilReconnect) {
+            logger("TIME SYNC blocked: command queue requires a reconnect after a write timeout")
+            cancelPending()
+            return
+        }
         if (commandChannel.isBusy || isOtherWorkflowBusy()) {
             scheduleRetry(currentGatt, automatic)
             return
@@ -57,7 +62,13 @@ internal class Ft10cTimeCommandCoordinator(
             onStatus("Синхронизация недоступна для неподдерживаемой модели")
             return
         }
-        val characteristic = currentGatt.getService(serviceUuid)?.getCharacteristic(characteristicUuid)
+        val characteristic = try {
+            currentGatt.getService(serviceUuid)?.getCharacteristic(characteristicUuid)
+        } catch (error: SecurityException) {
+            logger("TIME characteristic lookup: Bluetooth permission denied: ${error.message}")
+            onGattPermissionLost(currentGatt, "TIME characteristic lookup")
+            return
+        }
         if (characteristic == null) {
             logger("TIME SYNC: characteristic 0x33F1 was not found in service 0x55FF")
             onStatus("Не найдена характеристика 0x33F1")

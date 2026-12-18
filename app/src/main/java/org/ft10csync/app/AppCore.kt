@@ -36,7 +36,8 @@ internal class AppCore(context: Context, private val mainHandler: Handler) : Aut
 
     val measurementRepository = MeasurementRepository(
         context.applicationContext,
-        Executor { command -> mainHandler.post(command) }
+        Executor { command -> mainHandler.post(command) },
+        logger = ::appendTechnicalLog
     )
     val settingsRepository = SettingsRepository(context.applicationContext)
     val activeDayRepository = ActiveDayRepository(context.applicationContext)
@@ -49,7 +50,6 @@ internal class AppCore(context: Context, private val mainHandler: Handler) : Aut
     val phoneFinderAlert = PhoneFinderAlertController(
         context = context.applicationContext,
         settings = settingsRepository,
-        mainHandler = mainHandler,
         onStateChanged = { active -> bleUiEvents.dispatch(org.ft10csync.app.ble.BleUiEvent.PhoneFinderAlertChanged(active)) },
         onLog = ::appendTechnicalLog
     )
@@ -99,7 +99,7 @@ internal class AppCore(context: Context, private val mainHandler: Handler) : Aut
     internal fun appendTechnicalLog(message: String) {
         val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
         technicalLogStore.append("[$stamp] $message\n")
-        bleUiEvents.dispatch(org.ft10csync.app.ble.BleUiEvent.TechnicalLogChanged)
+        bleUiEvents.dispatchTechnicalLogChanged()
     }
 
     /** Application-owned BLE runtime; independent of Activity recreation and visibility. */

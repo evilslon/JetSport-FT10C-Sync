@@ -16,12 +16,14 @@ import java.util.UUID
  */
 internal class Ft10cGattCommandChannel(
     private val gattProvider: () -> BluetoothGatt?,
+    private val isSessionReady: () -> Boolean,
     scheduler: Ft10cQueueScheduler,
     private val callbackHandler: Handler,
     private val serviceUuid: UUID,
     private val characteristicUuid: UUID,
     private val logger: (String) -> Unit,
-    private val addressOf: (BluetoothGatt) -> String?
+    private val addressOf: (BluetoothGatt) -> String?,
+    private val onGattPermissionLost: (BluetoothGatt, String) -> Unit = { _, _ -> }
 ) {
     private val queue = Ft10cCommandQueue(
         scheduler = scheduler,
@@ -32,9 +34,9 @@ internal class Ft10cGattCommandChannel(
     val writeEventHandler = Ft10cGattWriteEventHandler(
         timeWriteCharacteristicUuid = characteristicUuid,
         onWriteCallback = { callbackGatt, status ->
-            // Android may invoke BluetoothGattCallback off the main thread. Recheck
-            // the GATT identity when the posted event is consumed: the connection
-            // may have been replaced after the callback was first received.
+            // Defensive serialization for callers that may still deliver this
+            // adapter callback off the owner looper. Recheck GATT identity when
+            // consumed because the session may have been replaced in the meantime.
             dispatchQueueAction {
                 if (callbackGatt === gattProvider()) {
                     queue.onWriteCallback(status)
@@ -51,6 +53,9 @@ internal class Ft10cGattCommandChannel(
     val isBusy: Boolean
         get() = queue.isBusy
 
+    val isBlockedUntilReconnect: Boolean
+        get() = queue.isBlockedUntilReconnect
+
     fun enqueue(
         name: String,
         packet: ByteArray,
@@ -58,7 +63,15 @@ internal class Ft10cGattCommandChannel(
         onAccepted: () -> Unit = {},
         onCompleted: (status: Int, timedOut: Boolean) -> Unit = { _, _ -> }
     ) {
-        queue.enqueue(name, packet, onStarted, onAccepted, onCompleted)
+        // Keep every queue mutation on the same looper as GATT callback handling.
+        dispatchQueueAction {
+            if (!isSessionReady()) {
+                logger("BLE QUEUE: rejected $name; FT-10C profile and notification subscription are not confirmed")
+                onCompleted(BluetoothGatt.GATT_FAILURE, false)
+                return@dispatchQueueAction
+            }
+            queue.enqueue(name, packet, onStarted, onAccepted, onCompleted)
+        }
     }
 
     fun resetForNewConnection() {
@@ -79,13 +92,13 @@ internal class Ft10cGattCommandChannel(
 
     private fun writePacket(packet: ByteArray): Int {
         val currentGatt = gattProvider() ?: return BluetoothGatt.GATT_FAILURE
-        val characteristic = currentGatt.getService(serviceUuid)
-            ?.getCharacteristic(characteristicUuid)
-            ?: return BluetoothGatt.GATT_FAILURE
-        if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0) {
-            return BluetoothGatt.GATT_FAILURE
-        }
         return try {
+            val characteristic = currentGatt.getService(serviceUuid)
+                ?.getCharacteristic(characteristicUuid)
+                ?: return BluetoothGatt.GATT_FAILURE
+            if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0) {
+                return BluetoothGatt.GATT_FAILURE
+            }
             if (Build.VERSION.SDK_INT >= 33) {
                 currentGatt.writeCharacteristic(
                     characteristic,
@@ -100,7 +113,8 @@ internal class Ft10cGattCommandChannel(
                 else BluetoothGatt.GATT_FAILURE
             }
         } catch (error: SecurityException) {
-            logger("BLE QUEUE: Bluetooth permission denied while writing characteristic: ${error.message}")
+            logger("BLE QUEUE: Bluetooth permission denied during GATT write preparation/write: ${error.message}")
+            onGattPermissionLost(currentGatt, "writePacket")
             BluetoothGatt.GATT_FAILURE
         }
     }

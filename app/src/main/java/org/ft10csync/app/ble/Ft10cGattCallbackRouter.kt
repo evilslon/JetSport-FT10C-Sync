@@ -14,7 +14,8 @@ import android.bluetooth.BluetoothGattDescriptor
 internal class Ft10cGattCallbackRouter(
     private val sessionEvents: Ft10cGattSessionEventHandler,
     private val writeEvents: Ft10cGattWriteEventHandler,
-    private val onServicesDiscovered: (Int) -> Unit
+    private val onServicesDiscovered: (Int) -> Unit,
+    private val onPermissionLost: (BluetoothGatt, String) -> Unit = { _, _ -> }
 ) : Ft10cBleSessionController.Listener {
 
     override fun onConnectionStateChange(
@@ -53,5 +54,13 @@ internal class Ft10cGattCallbackRouter(
     ) {
         sessionEvents.onDescriptorWrite(gatt, descriptor, status)
         writeEvents.onDescriptorWrite(gatt, descriptor, status)
+    }
+
+    override fun onGattClosed(gatt: BluetoothGatt) {
+        sessionEvents.onGattClosed(gatt)
+    }
+
+    override fun onGattPermissionLost(gatt: BluetoothGatt, operation: String) {
+        onPermissionLost.invoke(gatt, operation)
     }
 }

@@ -1,6 +1,7 @@
 package org.ft10csync.app.data
 
 import android.content.Context
+import org.ft10csync.app.Ft10cScreenTimeoutScale
 
 /** Keeps persistent preferences out of Activity and presentation code. */
 class SettingsRepository(context: Context) {
@@ -41,6 +42,30 @@ class SettingsRepository(context: Context) {
     var timeFormat: String
         get() = settings.getString("time_format", "H24") ?: "H24"
         set(value) { settings.edit().putString("time_format", if (value == "H12") "H12" else "H24").apply() }
+
+    /** FT-10C screen timeout preference, constrained to 5..99 seconds. */
+    var deviceScreenTimeoutSeconds: Int
+        get() = Ft10cScreenTimeoutScale.secondsAt(
+            Ft10cScreenTimeoutScale.indexForSeconds(settings.getInt("device_screen_timeout_seconds", 5))
+        )
+        set(value) {
+            val normalized = Ft10cScreenTimeoutScale.secondsAt(Ft10cScreenTimeoutScale.indexForSeconds(value))
+            settings.edit().putInt("device_screen_timeout_seconds", normalized).apply()
+        }
+
+    var deviceRaiseToWake: Boolean
+        get() = settings.getBoolean("device_raise_to_wake", true)
+        set(value) { settings.edit().putBoolean("device_raise_to_wake", value).apply() }
+
+    /** H24 = 24-hour, H12 = 12-hour bracelet display. */
+    var deviceTimeFormat: String
+        get() = if (settings.getString("device_time_format", "H24") == "H12") "H12" else "H24"
+        set(value) { settings.edit().putString("device_time_format", if (value == "H12") "H12" else "H24").apply() }
+
+    /** METRIC = kilometres, IMPERIAL = miles on the bracelet. */
+    var deviceMeasurementSystem: String
+        get() = if (settings.getString("device_measurement_system", "METRIC") == "IMPERIAL") "IMPERIAL" else "METRIC"
+        set(value) { settings.edit().putString("device_measurement_system", if (value == "IMPERIAL") "IMPERIAL" else "METRIC").apply() }
 
     var batteryA2LastResponseAt: Long
         get() = settings.getLong("battery_a2_last_request_at", 0L)

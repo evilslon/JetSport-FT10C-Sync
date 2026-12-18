@@ -1,5 +1,5 @@
 JetSport FT-10C Sync
-Version: 1.1.0
-Version code: 172
-Source checkpoint: 0.7.4.14
-Based on source checkpoint: 0.7.4.13
+Version: 1.2.0
+Version code: 173
+Source checkpoint: 0.7.4.14 + A1 firmware-version logging
+Based on source checkpoint: 0.7.4.14

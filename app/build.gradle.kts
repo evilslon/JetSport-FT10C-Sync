@@ -54,8 +54,8 @@ android {
         applicationId = "org.ft10csync.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 172
-        versionName = "1.1.0"
+        versionCode = 173
+        versionName = "1.2.0"
     }
 
     if (releaseSigningConfigured) {
@@ -125,6 +125,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
 }

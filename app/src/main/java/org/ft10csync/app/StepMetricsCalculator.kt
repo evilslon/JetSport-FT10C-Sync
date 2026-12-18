@@ -11,7 +11,8 @@ data class StepProfile(
     val heightCm: Int,
     val weightKg: Int,
     val isMale: Boolean,
-    val ageYears: Int = 45
+    val ageYears: Int = 45,
+    val stepGoal: Int = Ft10cStepGoalScale.DEFAULT_STEPS
 )
 
 data class StepMetrics(

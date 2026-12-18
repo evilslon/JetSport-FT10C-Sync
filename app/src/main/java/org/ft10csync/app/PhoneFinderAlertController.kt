@@ -6,7 +6,6 @@ import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
-import android.os.Handler
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -16,7 +15,6 @@ import org.ft10csync.app.data.SettingsRepository
 internal class PhoneFinderAlertController(
     context: Context,
     private val settings: SettingsRepository,
-    private val mainHandler: Handler,
     private val onStateChanged: (Boolean) -> Unit,
     private val onLog: (String) -> Unit
 ) : AutoCloseable {

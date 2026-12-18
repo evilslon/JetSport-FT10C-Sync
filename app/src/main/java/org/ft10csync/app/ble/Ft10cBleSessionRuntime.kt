@@ -11,6 +11,7 @@ import android.os.Handler
 import org.ft10csync.app.AppCore
 import org.ft10csync.app.StepProfile
 import org.ft10csync.app.alarm.Ft10cAlarmPacketEncoder
+import org.ft10csync.app.alarm.Ft10cAlarmDates
 import org.ft10csync.app.alarm.Ft10cAlarmRepository
 import org.ft10csync.app.device.BraceletDeviceProfile
 import org.ft10csync.app.device.Ft10cDeviceProfile
@@ -28,7 +29,10 @@ internal class Ft10cBleSessionRuntime(
 ) : AutoCloseable {
     private val appContext = context.applicationContext
     private val alarmRepository = Ft10cAlarmRepository(appContext)
-    private var activeDeviceProfile: BraceletDeviceProfile? = null
+    private val oneShotExpiryRunnable = Runnable { sendStoredAlarms("one-shot-expired") }
+    @Volatile private var activeDeviceProfile: BraceletDeviceProfile? = null
+    private var firmwareVersionRequestedGatt: BluetoothGatt? = null
+    private var firmwareVersionPendingGatt: BluetoothGatt? = null
     private val alarmSyncCoordinatorDelegate = lazy {
         org.ft10csync.app.alarm.Ft10cAlarmSyncCoordinator(
             handler = handler,
@@ -36,8 +40,8 @@ internal class Ft10cBleSessionRuntime(
                 val weekday = (java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK) - 1).coerceIn(0, 6)
                 val packet = Ft10cAlarmPacketEncoder.encode(alarm, weekday)
                 val hex = packet.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
-                if (alarm.enabled && alarm.weekdays.isEmpty()) {
-                    log("ALARM ${alarm.slot}: no weekdays selected; using current weekday=$weekday for packet")
+                if (alarm.isOneShot) {
+                    log("ALARM ${alarm.slot}: one-shot date=${alarm.oneShotDate ?: "unknown"}; weekdayMask=${Ft10cAlarmPacketEncoder.effectiveWeekdayMask(alarm, weekday).toString(16).uppercase()}")
                 }
                 log("ALARM ${alarm.slot}: outgoing packet [$hex]")
                 commandChannel.enqueue(
@@ -79,10 +83,16 @@ internal class Ft10cBleSessionRuntime(
                     transportLifecycleCoordinator.onBeforeConnect()
                     core.sessionLifecycleCoordinator.onBeforeConnect()
                     activeDeviceProfile = null
+                    firmwareVersionRequestedGatt = null
+                    firmwareVersionPendingGatt = null
+                    permissionLossGatt = null
                 }
                 override fun onBeforeDisconnect(reason: String) {
                     transportLifecycleCoordinator.onBeforeDisconnect(reason)
                     activeDeviceProfile = null
+                    firmwareVersionPendingGatt = null
+                    firmwareVersionRequestedGatt = null
+                    handler.removeCallbacks(oneShotExpiryRunnable)
                     if (alarmSyncCoordinatorDelegate.isInitialized()) alarmSyncCoordinator.onDisconnected()
                     core.sessionLifecycleCoordinator.onDisconnected()
                 }
@@ -95,7 +105,8 @@ internal class Ft10cBleSessionRuntime(
         Ft10cGattCallbackRouter(
             sessionEvents = gattSessionEventHandler,
             writeEvents = commandChannel.writeEventHandler,
-            onServicesDiscovered = { status -> connectionCoordinator.onServicesDiscovered(status) }
+            onServicesDiscovered = { status -> connectionCoordinator.onServicesDiscovered(status) },
+            onPermissionLost = ::handleGattPermissionLost
         )
     }
 
@@ -119,6 +130,9 @@ internal class Ft10cBleSessionRuntime(
             markReady = { address, modelId -> deviceManager.markReady(address, modelId) },
             enableNotifications = { current, profile -> deviceManager.enableNotifications(current, profile) },
             onConnected = { current ->
+                activeDeviceProfile = null
+                firmwareVersionRequestedGatt = null
+                firmwareVersionPendingGatt = null
                 connectionCoordinator.onConnected()
                 if (commandChannelDelegate.isInitialized()) commandChannel.resetForNewConnection()
                 core.historyCoordinator.onConnected()
@@ -129,6 +143,9 @@ internal class Ft10cBleSessionRuntime(
             onDisconnected = { current ->
                 connectionCoordinator.onDisconnected()
                 activeDeviceProfile = null
+                if (firmwareVersionPendingGatt === current) firmwareVersionPendingGatt = null
+                if (firmwareVersionRequestedGatt === current) firmwareVersionRequestedGatt = null
+                handler.removeCallbacks(oneShotExpiryRunnable)
                 if (alarmSyncCoordinatorDelegate.isInitialized()) alarmSyncCoordinator.onDisconnected()
                 transportLifecycleCoordinator.onGattDisconnected()
                 core.sessionLifecycleCoordinator.onDisconnected()
@@ -138,10 +155,12 @@ internal class Ft10cBleSessionRuntime(
                 activeDeviceProfile = null
                 val address = safeAddress(current.device) ?: "<unknown>"
                 log("GATT: device $address is not a supported JetSport FT-10C; closing connection")
+                deviceManager.failAndClose(address, "unsupported GATT profile")
                 transportLifecycleCoordinator.onUnsupportedDevice()
             },
             onMatchedProfile = { current, profile, _, timeWriteAvailable ->
                 activeDeviceProfile = profile
+                requestFirmwareVersion(current)
                 core.syncCoordinator.scheduleConnectionWorkflow(
                     isCurrentConnection = { connectedAddress != null && gatt === current },
                     automaticTimeSyncEnabled = { core.timeSyncState.automaticMode && timeWriteAvailable },
@@ -158,19 +177,66 @@ internal class Ft10cBleSessionRuntime(
                 // Writes are serialized by the same GATT command channel as other commands.
                 sendStoredAlarms("connect")
             },
-            onNotification = core.notificationCoordinator::handle
+            onNotification = { current, characteristicUuid, value ->
+                if (characteristicUuid == activeDeviceProfile?.notifyCharacteristicUuid &&
+                    firmwareVersionPendingGatt === current &&
+                    (value.firstOrNull()?.toInt()?.and(0xFF) == 0xA1)
+                ) {
+                    firmwareVersionPendingGatt = null
+                    val version = Ft10cFirmwareVersion.decode(value)
+                    if (version != null) {
+                        log("FIRMWARE VERSION: $version")
+                    } else {
+                        log("FIRMWARE VERSION: rejected malformed A1 response (length=${value.size}; expected A1 + 1..32 printable ASCII bytes)")
+                    }
+                } else {
+                    core.notificationCoordinator.handle(characteristicUuid, value)
+                }
+            },
+            isCurrentGatt = { current -> deviceManager.gatt === current },
+            onGattPermissionLost = ::handleGattPermissionLost
+        )
+    }
+
+    /**
+     * Requests the bracelet firmware version once per confirmed GATT session.
+     * The request is serialized with all other FT-10C writes and is issued only
+     * after the notification CCCD has been confirmed by the session handler.
+     */
+    private fun requestFirmwareVersion(current: BluetoothGatt) {
+        if (firmwareVersionRequestedGatt === current) return
+        if (gatt !== current || connectedAddress == null) return
+
+        firmwareVersionRequestedGatt = current
+        firmwareVersionPendingGatt = current
+        log("FIRMWARE VERSION: requesting version with A1")
+        commandChannel.enqueue(
+            name = "FIRMWARE_VERSION",
+            packet = byteArrayOf(0xA1.toByte()),
+            onCompleted = { status, timedOut ->
+                if (status != BluetoothGatt.GATT_SUCCESS || timedOut) {
+                    if (firmwareVersionPendingGatt === current) firmwareVersionPendingGatt = null
+                    log("FIRMWARE VERSION: A1 write ${if (timedOut) "callback timed out" else "failed (status=$status)"}")
+                }
+            }
         )
     }
 
     private val commandChannelDelegate = lazy {
         Ft10cGattCommandChannel(
             gattProvider = { gatt },
+            // activeDeviceProfile is assigned only after the matching CCCD write succeeds.
+            isSessionReady = {
+                connectedAddress != null && gatt != null &&
+                    activeDeviceProfile?.modelId == Ft10cDeviceProfile.modelId
+            },
             scheduler = HandlerFt10cQueueScheduler(handler),
             callbackHandler = handler,
             serviceUuid = FT10C_SERVICE_UUID,
             characteristicUuid = FT10C_TIME_WRITE_UUID,
             logger = ::log,
-            addressOf = { safeAddress(it.device) }
+            addressOf = { safeAddress(it.device) },
+            onGattPermissionLost = ::handleGattPermissionLost
         )
     }
     private val commandChannel: Ft10cGattCommandChannel by commandChannelDelegate
@@ -189,7 +255,15 @@ internal class Ft10cBleSessionRuntime(
             batteryIsBusy = { commandChannel.isBusy || core.timeSyncState.writePending || core.historyCoordinator.isInFlight || core.vitalHistoryCoordinator.isActive || commandExecutionState.isBusy },
             profileProvider = {
                 val profile = core.userProfileRepository.load()
-                StepProfile(profile.heightCm, profile.weightKg, profile.isMale, profile.ageYears)
+                StepProfile(profile.heightCm, profile.weightKg, profile.isMale, profile.ageYears, profile.stepGoal)
+            },
+            deviceSettingsProvider = {
+                org.ft10csync.app.Ft10cDeviceSettings(
+                    screenTimeoutSeconds = core.settingsRepository.deviceScreenTimeoutSeconds,
+                    raiseToWake = core.settingsRepository.deviceRaiseToWake,
+                    timeFormat = core.settingsRepository.deviceTimeFormat,
+                    measurementSystem = core.settingsRepository.deviceMeasurementSystem
+                )
             },
             timeSyncState = core.timeSyncState,
             historyCoordinator = core.historyCoordinator,
@@ -202,7 +276,8 @@ internal class Ft10cBleSessionRuntime(
             onCommandCompleted = ::onCommandCompleted,
             onTimeStatus = { core.bleUiEvents.dispatch(BleUiEvent.TimeSyncStatus(it)) },
             onCanSyncTimeChanged = { core.bleUiEvents.dispatch(BleUiEvent.CanSyncTimeChanged(it)) },
-            logger = ::log
+            logger = ::log,
+            onGattPermissionLost = ::handleGattPermissionLost
         )
     }
     private val commandOperations: Ft10cCommandOperations by commandOperationsDelegate
@@ -226,16 +301,61 @@ internal class Ft10cBleSessionRuntime(
             log("ALARMS: $trigger sync skipped; no active FT-10C connection or BLE permissions")
             return
         }
-        val alarms = alarmRepository.loadAll()
+        val dueBeforeExpiry = alarmRepository.loadAll().filter { Ft10cAlarmDates.isDue(it) }.map { it.slot }
+        val alarms = alarmRepository.expireDueOneShots()
+        if (dueBeforeExpiry.isNotEmpty()) log("ALARMS: expired one-shot slots ${dueBeforeExpiry.joinToString(",")}; sending disabled state")
         if (trigger == "connect") alarmSyncCoordinator.onConnectionRestore(alarms)
         else alarmSyncCoordinator.onSettingsChanged(alarms)
+        scheduleNextOneShotExpiry(alarms)
+    }
+
+    /** Keep one-shot expiry active in the BLE foreground service even when the Activity is backgrounded. */
+    private fun scheduleNextOneShotExpiry(alarms: List<org.ft10csync.app.alarm.Ft10cAlarm>) {
+        handler.removeCallbacks(oneShotExpiryRunnable)
+        if (!isConnected) return
+        val now = System.currentTimeMillis()
+        val nextDue = alarms.asSequence()
+            .filter { it.enabled && it.isOneShot }
+            .mapNotNull { Ft10cAlarmDates.scheduledAtMillis(it) }
+            .filter { it > now }
+            .minOrNull() ?: return
+        handler.postDelayed(oneShotExpiryRunnable, (nextDue - now).coerceAtLeast(1L))
     }
     fun cancelHistory() { if (commandOperationsDelegate.isInitialized()) commandOperations.cancelHistory() }
+
+    private var permissionLossGatt: BluetoothGatt? = null
+
+    /** Retires only the GATT instance that actually lost its Android Bluetooth permission. */
+    private fun handleGattPermissionLost(current: BluetoothGatt, operation: String) {
+        val action = {
+            if (deviceManagerDelegate.isInitialized() && deviceManager.gatt === current) {
+                if (permissionLossGatt !== current) {
+                    permissionLossGatt = current
+                    val address = safeAddress(current.device) ?: connectedAddress ?: "<unknown>"
+                    log("BLE PERMISSION LOST: operation=$operation; device=$address; gattIdentity=${System.identityHashCode(current)}; retiring current session")
+                    if (connectionCoordinatorDelegate.isInitialized()) connectionCoordinator.cancelPendingWorkflow()
+                    handler.removeCallbacks(oneShotExpiryRunnable)
+                    if (alarmSyncCoordinatorDelegate.isInitialized()) alarmSyncCoordinator.onDisconnected()
+                    activeDeviceProfile = null
+                    if (firmwareVersionPendingGatt === current) firmwareVersionPendingGatt = null
+                    if (firmwareVersionRequestedGatt === current) firmwareVersionRequestedGatt = null
+                    transportLifecycleCoordinator.onGattDisconnected()
+                    deviceManager.failAndClose(address, "Bluetooth permission lost during $operation")
+                    core.sessionLifecycleCoordinator.onDisconnected()
+                    core.bleUiEvents.dispatch(BleUiEvent.GattPermissionLost(address, operation))
+                }
+            } else {
+                log("BLE PERMISSION LOST: ignored stale GATT callback; operation=$operation; gattIdentity=${System.identityHashCode(current)}")
+            }
+        }
+        if (android.os.Looper.myLooper() === handler.looper) action() else handler.post(action)
+    }
 
     private fun onCommandCompleted(name: String, status: Int, timedOut: Boolean) {
         commandExecutionState.clearIfMatches(name)
         when (name) {
             "PROFILE" -> log("PROFILE A9: ${if (timedOut) "BLE callback timeout" else "BLE write callback status=$status"}; bracelet-side application is confirmed separately by A9 00")
+            "DISPLAY_PREFS" -> log("DISPLAY PREFS A0: ${if (timedOut) "BLE callback timeout" else "BLE write callback status=$status"}")
             "TIME" -> {
                 core.timeSyncState.markWriteCompleted()
                 core.bleUiEvents.dispatch(BleUiEvent.TimeWriteCompleted(status, timedOut, connectedAddress != null))
@@ -284,6 +404,8 @@ internal class Ft10cBleSessionRuntime(
 
     override fun close() {
         activeDeviceProfile = null
+        firmwareVersionPendingGatt = null
+        firmwareVersionRequestedGatt = null
         transportLifecycleCoordinator.onRuntimeClose("application runtime closed")
         core.sessionLifecycleCoordinator.onDisconnected()
         core.bleConnectionState.disconnected()

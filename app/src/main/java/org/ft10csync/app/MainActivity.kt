@@ -29,12 +29,14 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.view.View
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import org.ft10csync.app.presentation.JetSportComposeHost
 import org.ft10csync.app.alarm.Ft10cAlarmRepository
+import org.ft10csync.app.alarm.Ft10cAlarm
 import org.ft10csync.app.presentation.JetSportTheme
 import org.ft10csync.app.data.SettingsRepository
 import java.text.SimpleDateFormat
@@ -52,6 +54,7 @@ import org.ft10csync.app.presentation.DashboardScreenController
 import org.ft10csync.app.presentation.HistoryViewModel
 import org.ft10csync.app.presentation.ScreenLifecycleCoordinator
 import org.ft10csync.app.presentation.ScreenStateStore
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -71,6 +74,8 @@ class MainActivity : ComponentActivity() {
     private var appDarkTheme by mutableStateOf(false)
     private var appDateFormat by mutableStateOf("DMY")
     private var appTimeFormat by mutableStateOf("H24")
+    private var appDeviceSettings by mutableStateOf(Ft10cDeviceSettings())
+    private var appStepGoal by mutableIntStateOf(org.ft10csync.app.Ft10cStepGoalScale.DEFAULT_STEPS)
     private var phoneFinderAlertActive by mutableStateOf(false)
     private var phoneFinderSoundEnabled by mutableStateOf(true)
     private var phoneFinderVibrationEnabled by mutableStateOf(true)
@@ -123,6 +128,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val alarmRepository by lazy { Ft10cAlarmRepository(this) }
+    private var alarmComposeState by mutableStateOf<List<Ft10cAlarm>>(emptyList())
     private val measurementRepository get() = appCore.measurementRepository
     private val settingsRepository get() = appCore.settingsRepository
     private val userProfileRepository get() = appCore.userProfileRepository
@@ -176,6 +182,8 @@ class MainActivity : ComponentActivity() {
             AppCoreViewModel.Factory(applicationContext, handler)
         )[AppCoreViewModel::class.java]
         appCore = appCoreViewModel.core
+        alarmComposeState = alarmRepository.loadAll()
+        appStepGoal = userProfileRepository.load().stepGoal
         refreshPhoneFinderRingtoneLabel()
         // Start as a regular started+bound service while the Activity is visible.
         // It is promoted to connectedDevice foreground mode immediately before GATT connect.
@@ -226,10 +234,22 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             appCore.bleUiEvents.events.collect { event ->
                 when (event) {
-                    BleUiEvent.TechnicalLogChanged -> publishDeviceComposeState()
                     is BleUiEvent.PhoneFinderAlertChanged -> phoneFinderAlertActive = event.active
                     BleUiEvent.PhoneFinderActivated -> Unit // The foreground BLE service owns alert playback.
                     BleUiEvent.BlePermissionsRequired -> requestBlePermissions()
+                    is BleUiEvent.GattPermissionLost -> {
+                        refreshDeviceRows()
+                        updateDeviceUiState {
+                            copy(connected = false, canConnect = selected != null,
+                                canSyncTime = false, canChooseDateTime = false,
+                                syncStatus = localizedBleStatus("Bluetooth-разрешение отозвано. Подключение закрыто; предоставь разрешение и подключись снова."))
+                        }
+                        updateConnectionWarning()
+                        publishDeviceComposeState()
+                        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                            requestBlePermissions()
+                        }
+                    }
                     is BleUiEvent.TimeSyncStatus -> {
                         updateDeviceUiState { copy(syncStatus = localizedBleStatus(event.message)) }
                         publishDeviceComposeState()
@@ -273,6 +293,13 @@ class MainActivity : ComponentActivity() {
                             syncStatus = localizedBleStatus("Это не JetSport FT-10C. Соединение закрыто; команды не отправлялись.")) }
                         refreshDeviceRows()
                         updateConnectionWarning()
+                        publishDeviceComposeState()
+                    }
+                    is BleUiEvent.GattSubscriptionFailed -> {
+                        updateDeviceUiState {
+                            copy(canSyncTime = false, canChooseDateTime = false,
+                                syncStatus = localizedBleStatus("Не удалось подтвердить подписку на уведомления браслета. Переподключи устройство."))
+                        }
                         publishDeviceComposeState()
                     }
                     is BleUiEvent.GattProfileReady -> {
@@ -322,6 +349,10 @@ class MainActivity : ComponentActivity() {
                         refreshHistory()
                         dashboardController.updateStepHistoryStatus("synced", event.recordCount)
                     }
+                    is BleUiEvent.VitalHistoryCommitted -> {
+                        refreshDashboard()
+                        refreshHistory()
+                    }
                     is BleUiEvent.BatteryReceived -> dashboardController.updateBattery(event.percent)
                     is BleUiEvent.HeartRateReceived -> {
                         dashboardController.updateHeartRate(event.bpm, event.time)
@@ -334,10 +365,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        lifecycleScope.launch {
+            appCore.bleUiEvents.technicalLogChanges.collect { publishDeviceComposeState() }
+        }
         appLanguage = settingsRepository.language
         appDarkTheme = settingsRepository.darkTheme
         appDateFormat = settingsRepository.dateFormat
         appTimeFormat = settingsRepository.timeFormat
+        appDeviceSettings = Ft10cDeviceSettings(
+            screenTimeoutSeconds = settingsRepository.deviceScreenTimeoutSeconds,
+            raiseToWake = settingsRepository.deviceRaiseToWake,
+            timeFormat = settingsRepository.deviceTimeFormat,
+            measurementSystem = settingsRepository.deviceMeasurementSystem
+        )
         refreshPhoneFinderRingtoneLabel()
         buildUi()
         lifecycleScope.launch { dashboardViewModel.state.collect { dashboardController.render(it) } }
@@ -369,6 +409,33 @@ class MainActivity : ComponentActivity() {
                         historyState = historyComposeState,
                         historyExpanded = screenLifecycle.historyExpanded,
                         deviceState = deviceComposeState,
+                        deviceSettings = appDeviceSettings,
+                        stepGoal = appStepGoal,
+                        onStepGoalChanged = { requestedGoal ->
+                            val normalizedGoal = org.ft10csync.app.Ft10cStepGoalScale.normalize(requestedGoal)
+                            if (normalizedGoal != appStepGoal) {
+                                appStepGoal = normalizedGoal
+                                userProfileRepository.saveStepGoal(normalizedGoal)
+                                log("STEP GOAL saved: ${normalizedGoal} steps")
+                                if (appCore.bleSessionRuntime.isConnected) sendUserProfileToBracelet("step-goal changed")
+                            }
+                        },
+                        onDeviceSettingsChanged = { next ->
+                            val normalized = next.copy(
+                                screenTimeoutSeconds = next.screenTimeoutSeconds.coerceIn(Ft10cDeviceSettings.MIN_SCREEN_TIMEOUT_SECONDS, Ft10cDeviceSettings.MAX_SCREEN_TIMEOUT_SECONDS),
+                                timeFormat = if (next.timeFormat == "H12") "H12" else "H24",
+                                measurementSystem = if (next.measurementSystem == "IMPERIAL") "IMPERIAL" else "METRIC"
+                            )
+                            if (normalized != appDeviceSettings) {
+                                appDeviceSettings = normalized
+                                settingsRepository.deviceScreenTimeoutSeconds = normalized.screenTimeoutSeconds
+                                settingsRepository.deviceRaiseToWake = normalized.raiseToWake
+                                settingsRepository.deviceTimeFormat = normalized.timeFormat
+                                settingsRepository.deviceMeasurementSystem = normalized.measurementSystem
+                                log("DEVICE SETTINGS saved: timeout=${normalized.screenTimeoutSeconds}s raiseToWake=${normalized.raiseToWake} time=${normalized.timeFormat} units=${normalized.measurementSystem}")
+                                if (appCore.bleSessionRuntime.isConnected) sendUserProfileToBracelet("device-settings")
+                            }
+                        },
                         onHistoryRefresh = { appActionCoordinator.dispatch(AppAction.RefreshHistory) },
                         onHistoryExpandedChanged = screenLifecycle::setHistoryExpanded,
                         onSettingsProfile = { appActionCoordinator.dispatch(AppAction.ShowProfile) },
@@ -442,12 +509,15 @@ class MainActivity : ComponentActivity() {
                             publishDeviceComposeState()
                             log("Date format changed to ${if (format == "MDY") "MM.DD.YYYY" else "DD.MM.YYYY"}")
                         },
-                        alarms = alarmRepository.loadAll(),
+                        alarms = alarmComposeState,
                         onAlarmsChanged = { changed ->
-                            alarmRepository.saveAll(changed)
+                            val saved = alarmRepository.saveAll(changed)
+                            alarmComposeState = saved
                             log("ALARMS: local configuration saved")
                             if (appCore.bleSessionRuntime.isConnected) appCore.bleSessionRuntime.sendStoredAlarms("settings-change")
+                            saved
                         },
+                        onAlarmLifecycleRefresh = ::refreshAlarmLifecycleState,
                         onChooseAlarmTime = { slot, hour, minute, onSelected ->
                             TimePickerDialog(this@MainActivity, { _, selectedHour, selectedMinute -> onSelected(selectedHour, selectedMinute) }, hour, minute, appTimeFormat != "H12").show()
                         },
@@ -537,7 +607,7 @@ class MainActivity : ComponentActivity() {
 
     private fun stepProfile(): StepProfile {
         val p = userProfileRepository.load()
-        return StepProfile(p.heightCm, p.weightKg, p.isMale, p.ageYears)
+        return StepProfile(p.heightCm, p.weightKg, p.isMale, p.ageYears, p.stepGoal)
     }
 
 
@@ -783,8 +853,10 @@ class MainActivity : ComponentActivity() {
     private fun localizedBleStatus(message: String, language: String = appLanguage): String {
         val exact = mapOf(
             "Нет подключения к браслету" to "No connection to the bracelet",
+            "Bluetooth-разрешение отозвано. Подключение закрыто; предоставь разрешение и подключись снова." to "Bluetooth permission was revoked. The connection was closed; grant permission and reconnect.",
             "Браслет отключён" to "Bracelet disconnected",
             "Характеристика записи времени не найдена" to "Time-write characteristic was not found",
+            "Не удалось подтвердить подписку на уведомления браслета. Переподключи устройство." to "Could not confirm the bracelet notification subscription. Reconnect the device.",
             "FT-10C подключён. Передача профиля и синхронизация…" to "FT-10C connected. Sending profile and synchronizing…",
             "FT-10C подключён. Выбран ручной режим времени." to "FT-10C connected. Manual time mode selected.",
             "Синхронизация недоступна для неподдерживаемой модели" to "Time synchronization is unavailable for this unsupported model",
@@ -897,13 +969,15 @@ class MainActivity : ComponentActivity() {
                 canSyncTime = canSyncTime && connectedAddress != null && !timeSyncState.writePending,
                 canChooseDateTime = canChooseDateTime && connectedAddress != null && !timeSyncState.automaticMode,
                 automaticSync = timeSyncState.automaticMode,
-                logText = technicalLogStore.snapshot()
+                logText = technicalLogSnapshot()
             )
         }
     }
 
+    private fun technicalLogSnapshot(): String = technicalLogStore.snapshot()
+
     private fun exportTechnicalLog() {
-        val snapshot = technicalLogStore.snapshot()
+        val snapshot = technicalLogSnapshot()
         if (snapshot.isBlank()) {
             log("Log export: no entries yet")
             return
@@ -926,7 +1000,7 @@ class MainActivity : ComponentActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != exportLogRequestCode || resultCode != RESULT_OK || data?.data == null) return
-        val content = pendingExportLogContent ?: technicalLogStore.snapshot()
+        val content = pendingExportLogContent ?: technicalLogSnapshot()
         pendingExportLogContent = null
         try {
             contentResolver.openOutputStream(data.data!!, "wt")?.use { stream ->
@@ -1008,6 +1082,23 @@ class MainActivity : ComponentActivity() {
         log("BLE unavailable: $reason; scanning and pending synchronization stopped; manual reconnect required")
     }
 
+    /** Refreshes relative one-shot labels and expires due alarms whenever the UI resumes or the scheduled instant arrives. */
+    private fun refreshAlarmLifecycleState() {
+        if (!::appCore.isInitialized) return
+        val before = alarmRepository.loadAll()
+        val after = alarmRepository.expireDueOneShots()
+        alarmComposeState = after
+        val expiredSlots = before.filter { it.enabled && it.isOneShot }
+            .filter { old -> after.firstOrNull { it.slot == old.slot }?.enabled == false }
+            .map { it.slot }
+        if (expiredSlots.isNotEmpty()) {
+            log("ALARMS: one-shot slots expired locally: ${expiredSlots.joinToString(",")}; disable queued for next BLE sync")
+            if (appCore.bleSessionRuntime.isConnected) {
+                appCore.bleSessionRuntime.sendStoredAlarms("one-shot-expired")
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         bluetoothStateMonitor.register()
@@ -1023,6 +1114,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (::appCore.isInitialized) {
+            refreshAlarmLifecycleState()
             phoneFinderAlertActive = appCore.phoneFinderAlert.isActive
         }
         validateBleAvailabilityOnResume()

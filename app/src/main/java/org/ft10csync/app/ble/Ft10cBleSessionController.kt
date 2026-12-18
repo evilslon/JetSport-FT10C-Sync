@@ -28,6 +28,8 @@ class Ft10cBleSessionController(
         )
         fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int)
         fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int)
+        fun onGattClosed(gatt: BluetoothGatt)
+        fun onGattPermissionLost(gatt: BluetoothGatt, operation: String) = Unit
     }
 
 
@@ -61,6 +63,10 @@ class Ft10cBleSessionController(
             descriptor: BluetoothGattDescriptor,
             status: Int
         ) = listener.onDescriptorWrite(gatt, descriptor, status)
+
+        override fun onGattClosed(gatt: BluetoothGatt) = listener.onGattClosed(gatt)
+        override fun onGattPermissionLost(gatt: BluetoothGatt, operation: String) =
+            listener.onGattPermissionLost(gatt, operation)
     })
 
     val gatt: BluetoothGatt?

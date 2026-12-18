@@ -21,7 +21,8 @@ internal class Ft10cBatteryCommandCoordinator(
     private val characteristicUuid: UUID,
     private val setPendingWriteKind: (String?) -> Unit,
     private val onCommandCompleted: (String, Int, Boolean) -> Unit,
-    private val logger: (String) -> Unit
+    private val logger: (String) -> Unit,
+    private val onGattPermissionLost: (BluetoothGatt, String) -> Unit = { _, _ -> }
 ) {
     fun request(force: Boolean = false) {
         val currentGatt = gattProvider() ?: return
@@ -44,7 +45,13 @@ internal class Ft10cBatteryCommandCoordinator(
 
     private fun enqueue(gatt: BluetoothGatt) {
         if (!isCurrentConnection(gatt) || gattProvider() !== gatt || !hasBlePermissions()) return
-        val characteristic = gatt.getService(serviceUuid)?.getCharacteristic(characteristicUuid)
+        val characteristic = try {
+            gatt.getService(serviceUuid)?.getCharacteristic(characteristicUuid)
+        } catch (error: SecurityException) {
+            logger("BATTERY characteristic lookup: Bluetooth permission denied: ${error.message}")
+            onGattPermissionLost(gatt, "BATTERY characteristic lookup")
+            return
+        }
         if (characteristic == null) {
             logger("BATTERY A2: write characteristic is unavailable")
             return

@@ -187,6 +187,7 @@ internal class Ft10cNotificationCoordinator(
                 measurementRepository.commitVitalHistory(hr, bp) { commit ->
                     commit.onSuccess { count ->
                         onLog("VITAL HISTORY $stream complete: ${result.records.size} staged, $count inserted; terminator trailing=${result.trailingByte?.let { "%02X".format(it) } ?: "none"}")
+                        eventDispatcher.dispatch(BleUiEvent.VitalHistoryCommitted(count))
                     }.onFailure { error ->
                         onLog("VITAL HISTORY $stream DB ERROR: ${error.javaClass.simpleName}: ${error.message}; previous saved data retained")
                     }

@@ -3,6 +3,7 @@ package org.ft10csync.app.ble
 import android.bluetooth.BluetoothGatt
 import android.os.Handler
 import org.ft10csync.app.StepProfile
+import org.ft10csync.app.Ft10cDeviceSettings
 import org.ft10csync.app.sync.Ft10cBatteryCoordinator
 import org.ft10csync.app.sync.Ft10cHistoryCoordinator
 import org.ft10csync.app.sync.Ft10cTimeSyncState
@@ -12,11 +13,9 @@ import java.util.UUID
 /**
  * Composition boundary for all FT-10C outbound command workflows.
  *
- * The individual coordinators retain their existing protocol and retry behavior;
- * this class only owns their construction and exposes the four operations plus
- * their cancellation hooks. The current Activity is still the session adapter
- * supplying GATT/session facts and UI callbacks. A later BLE-runtime step can
- * move this composition root without changing the command coordinators.
+ * The individual coordinators retain their protocol and retry policies; this class
+ * owns their construction and exposes five operations plus their cancellation hooks.
+ * Ft10cBleSessionRuntime supplies GATT/session facts and UI-event callbacks.
  */
 internal class Ft10cCommandOperations(
     handler: Handler,
@@ -30,6 +29,7 @@ internal class Ft10cCommandOperations(
     historyIsBusy: () -> Boolean,
     batteryIsBusy: () -> Boolean,
     profileProvider: () -> StepProfile,
+    deviceSettingsProvider: () -> Ft10cDeviceSettings,
     timeSyncState: Ft10cTimeSyncState,
     historyCoordinator: Ft10cHistoryCoordinator,
     batteryCoordinator: Ft10cBatteryCoordinator,
@@ -41,7 +41,8 @@ internal class Ft10cCommandOperations(
     onCommandCompleted: (String, Int, Boolean) -> Unit,
     onTimeStatus: (String) -> Unit,
     onCanSyncTimeChanged: (Boolean) -> Unit,
-    logger: (String) -> Unit
+    logger: (String) -> Unit,
+    onGattPermissionLost: (BluetoothGatt, String) -> Unit = { _, _ -> }
 ) {
     private val profile = Ft10cProfileCommandCoordinator(
         handler = handler,
@@ -51,12 +52,14 @@ internal class Ft10cCommandOperations(
         isFt10cProfileConfirmed = isFt10cProfileConfirmed,
         isOtherWorkflowBusy = profileIsBusy,
         profileProvider = profileProvider,
+        deviceSettingsProvider = deviceSettingsProvider,
         commandChannel = commandChannel,
         serviceUuid = serviceUuid,
         characteristicUuid = characteristicUuid,
         setPendingWriteKind = commandExecutionState::markStarted,
         onCommandCompleted = onCommandCompleted,
-        logger = logger
+        logger = logger,
+        onGattPermissionLost = onGattPermissionLost
     )
 
     private val time = Ft10cTimeCommandCoordinator(
@@ -75,7 +78,8 @@ internal class Ft10cCommandOperations(
         onCommandCompleted = onCommandCompleted,
         onStatus = onTimeStatus,
         onCanSyncTimeChanged = onCanSyncTimeChanged,
-        logger = logger
+        logger = logger,
+        onGattPermissionLost = onGattPermissionLost
     )
 
     private val history = Ft10cHistoryCommandCoordinator(
@@ -91,7 +95,8 @@ internal class Ft10cCommandOperations(
         characteristicUuid = characteristicUuid,
         setPendingWriteKind = commandExecutionState::markStarted,
         onCommandCompleted = onCommandCompleted,
-        logger = logger
+        logger = logger,
+        onGattPermissionLost = onGattPermissionLost
     )
 
     private val vitalHistory = Ft10cVitalHistoryCommandCoordinator(
@@ -106,7 +111,8 @@ internal class Ft10cCommandOperations(
         characteristicUuid = characteristicUuid,
         setPendingWriteKind = commandExecutionState::markStarted,
         onCommandCompleted = onCommandCompleted,
-        logger = logger
+        logger = logger,
+        onGattPermissionLost = onGattPermissionLost
     )
 
     private val battery = Ft10cBatteryCommandCoordinator(
@@ -120,7 +126,8 @@ internal class Ft10cCommandOperations(
         characteristicUuid = characteristicUuid,
         setPendingWriteKind = commandExecutionState::markStarted,
         onCommandCompleted = onCommandCompleted,
-        logger = logger
+        logger = logger,
+        onGattPermissionLost = onGattPermissionLost
     )
 
     fun sendProfile(trigger: String) = profile.send(trigger)

@@ -11,7 +11,11 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 /** Serial data-access boundary. SQLite work never runs on the UI thread. */
-class MeasurementRepository(context: Context, private val callbackExecutor: Executor) : AutoCloseable {
+class MeasurementRepository(
+    context: Context,
+    private val callbackExecutor: Executor,
+    private val logger: (String) -> Unit = {}
+) : AutoCloseable {
     private val database = MeasurementDatabase(context.applicationContext)
     private val worker = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "jetsport-database").apply { isDaemon = true }
@@ -86,8 +90,11 @@ class MeasurementRepository(context: Context, private val callbackExecutor: Exec
 
     private fun enqueue(operation: () -> Unit, onComplete: (() -> Unit)?) {
         worker.execute {
-            operation()
-            if (onComplete != null) callbackExecutor.execute(onComplete)
+            val result = runCatching { operation() }
+            result.onFailure { error ->
+                logger("DATABASE write failed: ${error.javaClass.simpleName}: ${error.message}")
+            }
+            if (result.isSuccess && onComplete != null) callbackExecutor.execute(onComplete)
         }
     }
 

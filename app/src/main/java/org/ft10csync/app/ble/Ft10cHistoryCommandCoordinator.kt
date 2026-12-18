@@ -24,7 +24,8 @@ internal class Ft10cHistoryCommandCoordinator(
     private val characteristicUuid: UUID,
     private val setPendingWriteKind: (String?) -> Unit,
     private val onCommandCompleted: (String, Int, Boolean) -> Unit,
-    private val logger: (String) -> Unit
+    private val logger: (String) -> Unit,
+    private val onGattPermissionLost: (BluetoothGatt, String) -> Unit = { _, _ -> }
 ) {
     private var deferredRetry: Runnable? = null
 
@@ -57,7 +58,13 @@ internal class Ft10cHistoryCommandCoordinator(
             scheduleDeferredRetry(currentGatt, trigger, force)
             return
         }
-        val characteristic = currentGatt.getService(serviceUuid)?.getCharacteristic(characteristicUuid)
+        val characteristic = try {
+            currentGatt.getService(serviceUuid)?.getCharacteristic(characteristicUuid)
+        } catch (error: SecurityException) {
+            logger("STEP HISTORY characteristic lookup: Bluetooth permission denied: ${error.message}")
+            onGattPermissionLost(currentGatt, "STEP HISTORY characteristic lookup")
+            return
+        }
         if (characteristic == null || characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0) {
             logger("STEP HISTORY: 0x33F1 unavailable or does not support WRITE")
             return

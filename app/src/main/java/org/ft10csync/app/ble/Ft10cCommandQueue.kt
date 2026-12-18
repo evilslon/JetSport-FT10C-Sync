@@ -50,6 +50,7 @@ class Ft10cCommandQueue(
     }
 
     val isBusy: Boolean get() = blockedUntilReconnect || active != null || pending.isNotEmpty()
+    val isBlockedUntilReconnect: Boolean get() = blockedUntilReconnect
 
     /** Re-arm the queue only after a new GATT connection has been established. */
     fun resetForNewConnection() {
