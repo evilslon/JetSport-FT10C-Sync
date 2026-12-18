@@ -30,13 +30,10 @@ JetSport FT-10C Sync is an independent Android application for local BLE communi
 
 ## Validation
 
-- `testDebugUnitTest` completed successfully after synchronizing the local source with the current GitHub `main` branch.
-- `assembleDebug` completed successfully after the same synchronization.
-- The debug APK was installed on the Huawei Nova 10 SE and launched successfully.
-- Firmware identification was confirmed on the physical FT-10C: `S10ADV000204` appeared in the technical log.
-- The device log also records successful BLE connection/profile matching, A9 profile synchronization, A0 display preferences, A3 time-sync packet exchange, battery reading, step and vital-history transfers, live step notifications, heart-rate and blood-pressure measurements, one-shot alarm expiry handling, and Find Phone notification handling.
-- The most recent recorded lint run reported 0 errors, 8 warnings, and 2 informational findings.
-
-- The release variant was built successfully with `assembleRelease`.
-- Release APK metadata confirms `versionName` 1.2.0 and `versionCode` 173.
-- The release APK has not yet been installed and tested on a physical device; physical-device testing was performed with the debug build.
+- All unit tests completed successfully.
+- Debug APK built successfully and tested on a physical Huawei Nova 10 SE running Android 13.
+- Release APK built successfully with `versionName` 1.2.0 and `versionCode` 173.
+- Release APK signed using the permanent release keystore (`jetsport-release.jks`).
+- APK signature verified successfully; the signing certificate SHA-256 fingerprint matches the certificate stored in the release keystore.
+- Signed Release APK installed and successfully tested on the physical device.
+- Application launch, bracelet connection, synchronization, measurements, history, device settings, alarms, and other tested functionality worked as expected.
